@@ -186,7 +186,7 @@ render_staff_layout('Dashboard Analitik & Manajemen', function() {
                     </h3>
                     <a href="<?= base_url('admin/laporan_pendapatan.php') ?>" class="btn btn-ghost btn-sm">Lihat Detail &rarr;</a>
                 </div>
-                <div style="height:280px; position:relative;">
+                <div style="height:310px; position:relative;">
                     <canvas id="chartPendapatan"></canvas>
                 </div>
             </div>
@@ -198,7 +198,7 @@ render_staff_layout('Dashboard Analitik & Manajemen', function() {
                 <h3 style="font-family:var(--font-heading); font-size:var(--text-lg); margin-bottom:1rem;">
                     <i class="bx bx-pie-chart-alt-2 text-primary"></i> 5 Tindakan Terbanyak
                 </h3>
-                <div style="height:240px; position:relative;">
+                <div style="height:310px; position:relative;">
                     <canvas id="chartTopLayanan"></canvas>
                 </div>
             </div>
@@ -377,17 +377,22 @@ render_staff_layout('Dashboard Analitik & Manajemen', function() {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        layout: {
+                            padding: {
+                                bottom: 8
+                            }
+                        },
                         plugins: {
                             legend: {
                                 position: 'bottom',
                                 labels: { 
                                     boxWidth: 12, 
-                                    padding: 14,
-                                    font: { size: 11, family: 'Nunito' } 
+                                    padding: 8,
+                                    font: { size: 11, family: 'Nunito', weight: '600' } 
                                 }
                             }
                         },
-                        cutout: '65%'
+                        cutout: '62%'
                     }
                 });
             }
