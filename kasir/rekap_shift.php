@@ -70,8 +70,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-render_staff_layout('Manajemen Shift & Kas', function() use ($id_kasir) {
+render_staff_layout('Manajemen Shift & Kas', function() use ($id_kasir, $user) {
     global $pdo;
+    $user = $user ?? current_user();
 
     // Ambil shift aktif user saat ini
     $stmt_active = $pdo->prepare("SELECT * FROM shift_kasir WHERE id_kasir = ? AND status = 'buka' ORDER BY id_shift DESC LIMIT 1");
@@ -157,7 +158,7 @@ render_staff_layout('Manajemen Shift & Kas', function() use ($id_kasir) {
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
                 <div>
                     <span class="badge badge-mint mb-1"><i class="bx bx-check-circle"></i> SHIFT AKTIF BERJALAN</span>
-                    <h2 style="font-family:var(--font-heading); margin:0;">Shift #<?= $shift_aktif['id_shift'] ?> (Petugas: <?= e($user['nama_lengkap']) ?>)</h2>
+                    <h2 style="font-family:var(--font-heading); margin:0;">Shift #<?= $shift_aktif['id_shift'] ?> (Petugas: <?= e($user['nama_lengkap'] ?? 'Staff') ?>)</h2>
                     <span class="text-muted" style="font-size:var(--text-xs);">Dibuka sejak: <?= format_datetime_indo($shift_aktif['waktu_buka']) ?></span>
                 </div>
                 <div>
