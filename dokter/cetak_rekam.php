@@ -754,10 +754,7 @@ $klinik = $stmt_k->fetch();
             <button onclick="window.print()" class="btn-print">
                 <i class="bx bx-printer"></i> Cetak / Simpan PDF
             </button>
-            <a href="<?= base_url('dokter/cetak_rekam.php') ?>" class="btn-back">
-                <i class="bx bx-arrow-back"></i> Kembali ke Daftar
-            </a>
-            <button onclick="window.close()" class="btn-back" style="padding:8px 12px;">
+            <button onclick="window.close()" class="btn-back" style="padding:8px 14px;">
                 <i class="bx bx-x"></i> Tutup
             </button>
         </div>
