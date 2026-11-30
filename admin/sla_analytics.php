@@ -206,46 +206,62 @@ render_staff_layout('SLA Analytics & Waktu Pelayanan', function() {
 
     <!-- Script Chart.js -->
     <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        const ctx = document.getElementById('chartSla');
-        if (ctx) {
-            new Chart(ctx, {
-                type: 'bar',
-                data: {
-                    labels: <?= json_encode($labels) ?>,
-                    datasets: [
-                        {
-                            label: 'Waktu Tunggu Pasien (Menit)',
-                            data: <?= json_encode($data_tunggu) ?>,
-                            backgroundColor: 'rgba(255, 107, 107, 0.8)',
-                            borderColor: '#FF6B6B',
-                            borderWidth: 1
-                        },
-                        {
-                            label: 'Durasi Pemeriksaan Dokter (Menit)',
-                            data: <?= json_encode($data_periksa) ?>,
-                            backgroundColor: 'rgba(43, 181, 160, 0.8)',
-                            borderColor: '#2BB5A0',
-                            borderWidth: 1
-                        }
-                    ]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            title: {
-                                display: true,
-                                text: 'Menit'
+    (function() {
+        function initSlaChart() {
+            if (typeof Chart === 'undefined') return;
+            const ctx = document.getElementById('chartSla');
+            if (ctx) {
+                const existing = Chart.getChart(ctx);
+                if (existing) existing.destroy();
+
+                new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: <?= json_encode($labels) ?>,
+                        datasets: [
+                            {
+                                label: 'Waktu Tunggu Pasien (Menit)',
+                                data: <?= json_encode($data_tunggu) ?>,
+                                backgroundColor: 'rgba(255, 107, 107, 0.8)',
+                                borderColor: '#FF6B6B',
+                                borderWidth: 1
+                            },
+                            {
+                                label: 'Durasi Pemeriksaan Dokter (Menit)',
+                                data: <?= json_encode($data_periksa) ?>,
+                                backgroundColor: 'rgba(43, 181, 160, 0.8)',
+                                borderColor: '#2BB5A0',
+                                borderWidth: 1
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                title: {
+                                    display: true,
+                                    text: 'Menit'
+                                }
                             }
                         }
                     }
-                }
-            });
+                });
+            }
         }
-    });
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initSlaChart);
+        } else {
+            setTimeout(initSlaChart, 50);
+        }
+
+        document.addEventListener('dentara:page-loaded', function() {
+            setTimeout(initSlaChart, 50);
+        });
+    })();
     </script>
     <?php
 }, 'sla_analytics');

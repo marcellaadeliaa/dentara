@@ -288,73 +288,121 @@ render_staff_layout('Dashboard Analitik & Manajemen', function() {
 
     <!-- Chart.js Init Script -->
     <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        // Line Chart Pendapatan
-        const ctxP = document.getElementById('chartPendapatan');
-        if (ctxP) {
-            new Chart(ctxP, {
-                type: 'line',
-                data: {
-                    labels: <?= json_encode($trend_labels) ?>,
-                    datasets: [{
-                        label: 'Pendapatan (Rp)',
-                        data: <?= json_encode($trend_values) ?>,
-                        borderColor: '#2BB5A0',
-                        backgroundColor: 'rgba(43, 181, 160, 0.1)',
-                        borderWidth: 3,
-                        fill: true,
-                        tension: 0.35,
-                        pointBackgroundColor: '#2BB5A0',
-                        pointRadius: 5
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false }
+    (function() {
+        function initDashboardCharts() {
+            if (typeof Chart === 'undefined') {
+                console.warn('Menunggu Chart.js...');
+                return;
+            }
+
+            // Line Chart Pendapatan
+            const ctxP = document.getElementById('chartPendapatan');
+            if (ctxP) {
+                const existingP = Chart.getChart(ctxP);
+                if (existingP) existingP.destroy();
+
+                new Chart(ctxP, {
+                    type: 'line',
+                    data: {
+                        labels: <?= json_encode($trend_labels) ?>,
+                        datasets: [{
+                            label: 'Pendapatan (Rp)',
+                            data: <?= json_encode($trend_values) ?>,
+                            borderColor: '#2BB5A0',
+                            backgroundColor: 'rgba(43, 181, 160, 0.15)',
+                            borderWidth: 3,
+                            fill: true,
+                            tension: 0.35,
+                            pointBackgroundColor: '#2BB5A0',
+                            pointBorderColor: '#ffffff',
+                            pointBorderWidth: 2,
+                            pointRadius: 5,
+                            pointHoverRadius: 7
+                        }]
                     },
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            ticks: {
-                                callback: function(val) {
-                                    return 'Rp ' + (val / 1000).toLocaleString() + 'k';
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: function(context) {
+                                        return 'Pendapatan: Rp ' + context.parsed.y.toLocaleString('id-ID');
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: {
+                                    color: 'rgba(0, 0, 0, 0.05)'
+                                },
+                                ticks: {
+                                    callback: function(val) {
+                                        return 'Rp ' + (val / 1000).toLocaleString('id-ID') + 'k';
+                                    }
+                                }
+                            },
+                            x: {
+                                grid: {
+                                    display: false
                                 }
                             }
                         }
                     }
-                }
-            });
+                });
+            }
+
+            // Doughnut Chart Top Layanan
+            const ctxL = document.getElementById('chartTopLayanan');
+            if (ctxL) {
+                const existingL = Chart.getChart(ctxL);
+                if (existingL) existingL.destroy();
+
+                new Chart(ctxL, {
+                    type: 'doughnut',
+                    data: {
+                        labels: <?= json_encode($pie_labels) ?>,
+                        datasets: [{
+                            data: <?= json_encode($pie_values) ?>,
+                            backgroundColor: [
+                                '#2BB5A0', '#5B9DF5', '#FFD166', '#8B7CF6', '#FF6B6B'
+                            ],
+                            borderWidth: 2,
+                            borderColor: '#ffffff'
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'bottom',
+                                labels: { 
+                                    boxWidth: 12, 
+                                    padding: 14,
+                                    font: { size: 11, family: 'Nunito' } 
+                                }
+                            }
+                        },
+                        cutout: '65%'
+                    }
+                });
+            }
         }
 
-        // Doughnut Chart Top Layanan
-        const ctxL = document.getElementById('chartTopLayanan');
-        if (ctxL) {
-            new Chart(ctxL, {
-                type: 'doughnut',
-                data: {
-                    labels: <?= json_encode($pie_labels) ?>,
-                    datasets: [{
-                        data: <?= json_encode($pie_values) ?>,
-                        backgroundColor: [
-                            '#2BB5A0', '#5B9DF5', '#FFD166', '#8B7CF6', '#FF6B6B'
-                        ]
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            position: 'bottom',
-                            labels: { boxWidth: 12, font: { size: 11 } }
-                        }
-                    }
-                }
-            });
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initDashboardCharts);
+        } else {
+            setTimeout(initDashboardCharts, 50);
         }
-    });
+
+        document.addEventListener('dentara:page-loaded', function() {
+            setTimeout(initDashboardCharts, 50);
+        });
+    })();
     </script>
     <?php
 }, 'dashboard');

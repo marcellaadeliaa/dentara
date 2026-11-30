@@ -240,6 +240,7 @@ window.DENTARA = window.DENTARA || {};
 
         // Trigger Event
         document.dispatchEvent(new CustomEvent('dentara:page-loaded', { detail: { url } }));
+        document.dispatchEvent(new Event('DOMContentLoaded'));
         ProgressBar.finish();
 
         if (pushState) {

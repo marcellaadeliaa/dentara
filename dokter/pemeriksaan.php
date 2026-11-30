@@ -16,6 +16,36 @@ $id_dokter = (int)($user['id_dokter'] ?? 1);
 $id_antrian = (int)($_GET['id_antrian'] ?? 0);
 
 if (!$id_antrian) {
+    // Jika tidak ada ID antrian di URL, otomatis arahkan ke antrean aktif pertama hari ini
+    $stmt_def = $pdo->prepare("
+        SELECT id_antrian FROM antrian 
+        WHERE (id_dokter = ? OR ? = 1) AND tanggal = CURRENT_DATE() 
+          AND status IN ('diperiksa', 'dipanggil', 'menunggu', 'ditunda')
+        ORDER BY FIELD(status, 'diperiksa', 'dipanggil', 'menunggu', 'ditunda') ASC,
+                 prioritas DESC, nomor_antrian ASC 
+        LIMIT 1
+    ");
+    $stmt_def->execute([$id_dokter, $id_dokter]);
+    $def_antrian = $stmt_def->fetchColumn();
+
+    if (!$def_antrian) {
+        $stmt_any = $pdo->query("
+            SELECT id_antrian FROM antrian 
+            WHERE tanggal = CURRENT_DATE() 
+              AND status IN ('diperiksa', 'dipanggil', 'menunggu', 'ditunda')
+            ORDER BY FIELD(status, 'diperiksa', 'dipanggil', 'menunggu', 'ditunda') ASC,
+                     nomor_antrian ASC 
+            LIMIT 1
+        ");
+        $def_antrian = $stmt_any->fetchColumn();
+    }
+
+    if ($def_antrian) {
+        header('Location: ' . base_url('dokter/pemeriksaan.php?id_antrian=' . $def_antrian));
+        exit;
+    }
+
+    set_flash('info', 'Belum Ada Antrean', 'Belum ada antrean pasien untuk diperiksa hari ini.');
     header('Location: ' . base_url('dokter/panel_antrian.php'));
     exit;
 }
@@ -321,9 +351,14 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                 </div>
             </div>
 
-            <div class="text-right">
-                <span class="badge badge-purple" style="font-size:13px;">Antrean: A-<?= sprintf('%03d', $antrian['nomor_antrian']) ?></span>
-                <div style="font-size:12px; color:var(--text-muted); margin-top:4px;">Kode: <?= e($antrian['kode_booking']) ?></div>
+            <div class="text-right d-flex flex-column align-items-end gap-1">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge badge-purple" style="font-size:13px;">Antrean: A-<?= sprintf('%03d', $antrian['nomor_antrian']) ?></span>
+                    <a href="<?= base_url('dokter/panel_antrian.php') ?>" class="btn btn-secondary btn-sm" style="padding: 4px 10px; font-size:12px;">
+                        <i class="bx bx-list-ul"></i> Panel Antrean
+                    </a>
+                </div>
+                <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Kode Booking: <strong><?= e($antrian['kode_booking']) ?></strong></div>
             </div>
         </div>
     </div>

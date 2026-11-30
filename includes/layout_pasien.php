@@ -125,7 +125,7 @@ function render_patient_layout(string $title, callable $content_callback, string
                 </div>
                 <?php endif; ?>
 
-                <a href="<?= base_url('includes/process/logout.php') ?>" class="btn btn-ghost btn-sm no-spa" title="Keluar">
+                <a href="<?= base_url('includes/process/logout.php?type=pasien') ?>" class="btn btn-ghost btn-sm no-spa" title="Keluar">
                     <i class="bx bx-log-out" style="font-size:18px;"></i>
                 </a>
             </div>

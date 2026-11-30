@@ -30,7 +30,8 @@ function render_staff_layout(string $title, callable $content_callback, string $
     <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="<?= base_url('assets/js/chart.min.js') ?>"></script>
+    <script>if (typeof Chart === 'undefined') { document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js"><\/script>'); }</script>
 
     <!-- Dentara Core CSS -->
     <link rel="stylesheet" href="<?= base_url('assets/css/design_tokens.css?v=' . (@filemtime(__DIR__ . '/../assets/css/design_tokens.css') ?: '1.2')) ?>">
@@ -212,7 +213,7 @@ function render_staff_layout(string $title, callable $content_callback, string $
             </div>
 
             <div class="sidebar-footer">
-                <a href="<?= base_url('includes/process/logout.php') ?>" class="btn btn-secondary btn-sm w-100 no-spa">
+                <a href="<?= base_url('includes/process/logout.php?type=staff') ?>" class="btn btn-secondary btn-sm w-100 no-spa">
                     <i class="bx bx-log-out"></i> Keluar Sistem
                 </a>
             </div>
@@ -247,7 +248,7 @@ function render_staff_layout(string $title, callable $content_callback, string $
                         </div>
                     </div>
 
-                    <a href="<?= base_url('includes/process/logout.php') ?>" class="btn btn-ghost btn-sm text-danger no-spa" title="Keluar / Ganti Akun" style="font-size:12px; font-weight:700; padding:6px 10px; border-radius:8px;">
+                    <a href="<?= base_url('includes/process/logout.php?type=staff') ?>" class="btn btn-ghost btn-sm text-danger no-spa" title="Keluar / Ganti Akun" style="font-size:12px; font-weight:700; padding:6px 10px; border-radius:8px;">
                         <i class="bx bx-log-out" style="font-size:17px; vertical-align:middle;"></i> <span class="d-none d-md-inline">Keluar</span>
                     </a>
                 </div>

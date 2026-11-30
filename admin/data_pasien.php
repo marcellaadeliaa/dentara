@@ -75,7 +75,7 @@ render_staff_layout('Master Data Pasien & Rekam Medis', function() {
         $params[] = "%$q%";
     }
 
-    $sql .= " GROUP BY p.id_pasien ORDER BY p.id_pasien DESC";
+    $sql .= " GROUP BY p.id_pasien, w.nama_wali, w.hubungan, w.kontak ORDER BY p.id_pasien DESC";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);

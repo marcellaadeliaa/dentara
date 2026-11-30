@@ -18,6 +18,7 @@ try {
         PDO::ATTR_EMULATE_PREPARES   => false,
         PDO::MYSQL_ATTR_INIT_COMMAND => "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci"
     ]);
+    $pdo->exec("SET SESSION sql_mode = (SELECT REPLACE(@@sql_mode, 'ONLY_FULL_GROUP_BY', ''))");
 } catch (PDOException $e) {
     // Tampilkan pesan ramah jika gagal koneksi
     if (php_sapi_name() === 'cli') {
