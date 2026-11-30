@@ -314,7 +314,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], function() use ($antrian, $existing_odonto, $master_layanan) {
+render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], function() use ($antrian, $existing_odonto, $master_layanan, $klinik_cfg) {
+    global $pdo;
+    $klinik_cfg = $klinik_cfg ?? ['biaya_konsultasi' => 50000, 'biaya_admin' => 15000];
 ?>
 <div class="fade-in">
     <!-- ALERT BANNER ALERGI BERKEDIP JIKA PASIEN PUNYA ALERGI / HIPERTENSI / DIABETES -->
@@ -529,7 +531,7 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                     <div style="display:flex; flex-direction:column; gap:8px; font-size:14px;" class="mb-4">
                         <div class="d-flex justify-content-between">
                             <span class="text-muted">Biaya Konsultasi:</span>
-                            <strong><?= rupiah($klinik_cfg['biaya_konsultasi']) ?></strong>
+                            <strong><?= rupiah($klinik_cfg['biaya_konsultasi'] ?? 50000) ?></strong>
                         </div>
                         <div class="d-flex justify-content-between">
                             <span class="text-muted">Estimasi Tindakan:</span>
@@ -537,7 +539,7 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                         </div>
                         <div class="d-flex justify-content-between">
                             <span class="text-muted">Biaya Administrasi:</span>
-                            <strong><?= rupiah($klinik_cfg['biaya_admin']) ?></strong>
+                            <strong><?= rupiah($klinik_cfg['biaya_admin'] ?? 15000) ?></strong>
                         </div>
                     </div>
 
