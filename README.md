@@ -44,7 +44,7 @@
 | **Styling & Desain** | Vanilla CSS3 Modern (CSS Variables / Design Tokens, Flexbox, CSS Grid) |
 | **Tipografi** | Google Fonts: *Fredoka* (Heading & Angka Besar), *Nunito* (Body Text) |
 | **Ikon** | Boxicons 2.1.4 & FontAwesome 6 Free |
-| **Library CDN** | SweetAlert2 v11, Chart.js 4.x, jsQR 1.4.0 (Camera QR Scanner) |
+| **Library Grafik & Scanner** | Chart.js 4.x (bundled lokal di `assets/js/chart.min.js`), SweetAlert2 v11, jsQR 1.4.0 |
 | **Library QR Code** | Standalone PHP `phpqrcode/qrlib.php` (Output PNG via `qr.php`) |
 | **Cetak & Invoice** | Print CSS (`@media print`) + `window.print()` (Tanpa dependensi PDF pihak ketiga) |
 
@@ -69,15 +69,15 @@ Salin seluruh folder repositori proyek ke direktori web server lokal Anda:
    - Berkas ini mencakup **39 tabel lengkap**, integritas foreign key cascade/set null, indeks, serta **seeder data demo lengkap**.
 
 ### Langkah 3: Konfigurasi Koneksi (Jika Dibutuhkan)
-Konfigurasi database berada di file `includes/db_connect.php`:
+Salin file template `includes/db_connect.example.php` menjadi `includes/db_connect.php` (jika belum ada), lalu sesuaikan konfigurasi database lokal Anda:
 ```php
-$host = '127.0.0.1';
-$dbname = 'dentara';
-$username = 'root';
-$password = ''; // Kosong untuk standar Laragon / XAMPP
-$port = '3306';
+$db_host = 'localhost';
+$db_name = 'dentara';
+$db_user = 'root';
+$db_pass = ''; // Kosong untuk standar Laragon / XAMPP
+$port    = 3306;
 ```
-*Catatan: Konfigurasi default di atas sudah langsung cocok untuk Laragon dan XAMPP.*
+*Catatan: Pada repositori lokal yang sudah dikonfigurasi, `includes/db_connect.php` sudah langsung cocok untuk Laragon dan XAMPP.*
 
 ### Langkah 4: Buka Aplikasi di Browser
 Buka browser Anda dan akses URL berikut:
@@ -259,6 +259,7 @@ dentara/
 │   └── riwayat_pasien.php           # Arsip Riwayat Rekam Medis Pasien
 ├── includes/                        # SISTEM DASAR & KONFIGURASI
 │   ├── auth.php                     # Logika Session RBAC & Pengalihan Hak Akses
+│   ├── db_connect.example.php       # Template Contoh Koneksi Database PDO (Tanpa Kredensial Asli)
 │   ├── db_connect.php               # Koneksi Database Singleton PDO
 │   ├── dentara.sql                  # Skema Database (39 Tabel + FK + Seeder Lengkap)
 │   ├── helpers.php                  # Helper Format Tanggal, Rupiah, No RM, dan Kuitansi
