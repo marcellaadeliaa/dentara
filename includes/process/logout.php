@@ -8,8 +8,9 @@ require_once __DIR__ . '/../helpers.php';
 require_once __DIR__ . '/../db_connect.php';
 
 // Deteksi role sebelum sesi dihancurkan
-$is_staff = !empty($_SESSION['id_pengguna']) || ($_GET['type'] ?? '') === 'staff';
-$is_patient = !empty($_SESSION['id_akun_pasien']) || ($_GET['type'] ?? '') === 'pasien';
+$req_type = $_GET['type'] ?? '';
+$is_staff = !empty($_SESSION['id_pengguna']) || $req_type === 'staff';
+$is_patient = !empty($_SESSION['id_akun_pasien']) || $req_type === 'pasien';
 
 if (!empty($_SESSION['id_pengguna'])) {
     catat_log($pdo, 'LOGOUT_STAFF', "Staff {$_SESSION['nama_lengkap']} ({$_SESSION['role']}) keluar sistem.", (int)$_SESSION['id_pengguna']);
@@ -28,6 +29,12 @@ session_destroy();
 session_start();
 
 set_flash('info', 'Sampai Jumpa!', 'Anda telah berhasil keluar dari sistem DENTARA.');
+
+// Jika parameter eksplisit ?type=pasien diberikan, arahkan ke login_pasien.php
+if ($req_type === 'pasien') {
+    header('Location: ' . base_url('login_pasien.php'));
+    exit;
+}
 
 // Jika staff yang logout, arahkan kembali ke login_staff.php
 if ($is_staff) {

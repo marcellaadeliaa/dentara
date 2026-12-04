@@ -66,6 +66,12 @@ if (!preg_match('/^[0-9]{16}$/', $nik)) {
     exit;
 }
 
+if (strtotime($tgl_lahir) === false || strtotime($tgl_lahir) > time()) {
+    set_flash('warning', 'Tanggal Lahir Tidak Valid', 'Tanggal lahir tidak boleh melebihi tanggal hari ini.');
+    header('Location: ' . base_url('daftar_pasien.php'));
+    exit;
+}
+
 try {
     // Cek apakah email sudah terdaftar
     $stmt_cek = $pdo->prepare("SELECT COUNT(*) FROM akun_pasien WHERE email = ?");
@@ -112,7 +118,8 @@ try {
 
     $pdo->commit();
 
-    // Auto-login pasien setelah daftar
+    // Auto-login pasien setelah daftar (regenerasi session ID untuk mencegah session fixation)
+    session_regenerate_id(true);
     $_SESSION['id_akun_pasien'] = $id_akun;
     $_SESSION['email_pasien']   = $email;
     $_SESSION['no_hp_pasien']   = $no_hp;
