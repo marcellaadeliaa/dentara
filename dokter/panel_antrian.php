@@ -14,10 +14,15 @@ require_role(['dokter', 'admin']);
 $user = current_user();
 $id_dokter = $user['id_dokter'] ?? 1; // Default ke dokter 1 jika admin melihat
 
+$today = date('Y-m-d');
+$tanggal_req = trim($_GET['tanggal'] ?? ($_POST['tanggal'] ?? ''));
+$tanggal = preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_req) ? $tanggal_req : $today;
+$redirect_url = base_url('dokter/panel_antrian.php' . ($tanggal !== $today ? '?tanggal=' . urlencode($tanggal) : ''));
+
 // Handle Action Panggil / Mulai
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf()) {
-        header('Location: ' . base_url('dokter/panel_antrian.php'));
+        header('Location: ' . $redirect_url);
         exit;
     }
 
@@ -28,7 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt_p = $pdo->prepare("UPDATE antrian SET status = 'dipanggil', waktu_panggil = CURRENT_TIMESTAMP WHERE id_antrian = ?");
         $stmt_p->execute([$id_antrian]);
         set_flash('success', 'Pasien Dipanggil', 'Nomor antrean telah dipanggil ke layar TV ruang tunggu.');
-        header('Location: ' . base_url('dokter/panel_antrian.php'));
+        header('Location: ' . $redirect_url);
         exit;
     }
 
@@ -43,16 +48,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt_t = $pdo->prepare("UPDATE antrian SET status = 'ditunda' WHERE id_antrian = ?");
         $stmt_t->execute([$id_antrian]);
         set_flash('info', 'Antrean Ditunda', 'Pasien dipindahkan ke antrean tunda.');
-        header('Location: ' . base_url('dokter/panel_antrian.php'));
+        header('Location: ' . $redirect_url);
         exit;
     }
 }
 
-render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter) {
+render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter, $tanggal, $today) {
     global $pdo;
-    $today = date('Y-m-d');
+    $is_today = ($tanggal === $today);
 
-    // Ambil daftar antrean dokter hari ini
+    // Ambil daftar antrean dokter sesuai tanggal filter (default hari ini)
     $stmt = $pdo->prepare("
         SELECT a.*, r.kode_booking, r.keluhan,
                COALESCE(p.nama_pasien, r.nama_tamu) as nama_pasien,
@@ -66,25 +71,41 @@ render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter) {
         ORDER BY FIELD(a.status, 'diperiksa', 'dipanggil', 'menunggu', 'ditunda', 'selesai') ASC,
                  a.prioritas DESC, a.nomor_antrian ASC
     ");
-    $stmt->execute([$id_dokter, $today]);
+    $stmt->execute([$id_dokter, $tanggal]);
     $antreans = $stmt->fetchAll();
 ?>
 <div class="fade-in">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-4 mb-6">
         <div>
             <h1 style="font-size:var(--text-2xl); margin-bottom:4px;">Antrean Pasien Ruang Praktik</h1>
-            <p class="text-muted" style="margin:0;">Jadwal antrean periksa hari ini (<?= tanggal_indo($today, true) ?>).</p>
+            <p class="text-muted" style="margin:0;">
+                Jadwal antrean periksa <?= $is_today ? 'hari ini' : 'tanggal' ?> (<?= tanggal_indo($tanggal, true) ?>).
+            </p>
         </div>
-        <span class="badge badge-mint" style="font-size:14px; padding:6px 14px;">
-            Total Hari Ini: <?= count($antreans) ?> Pasien
-        </span>
+
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <form method="GET" action="<?= base_url('dokter/panel_antrian.php') ?>" class="d-flex align-items-center gap-2">
+                <input type="date" name="tanggal" class="form-control form-control-sm" value="<?= e($tanggal) ?>" style="width:155px; height:36px;">
+                <button type="submit" class="btn btn-primary btn-sm" style="height:36px;">
+                    <i class="bx bx-filter-alt"></i> Filter
+                </button>
+                <?php if (!$is_today): ?>
+                    <a href="<?= base_url('dokter/panel_antrian.php') ?>" class="btn btn-secondary btn-sm" style="height:36px; display:inline-flex; align-items:center;">
+                        Hari Ini
+                    </a>
+                <?php endif; ?>
+            </form>
+            <span class="badge badge-mint" style="font-size:14px; padding:6px 14px;">
+                Total <?= $is_today ? 'Hari Ini' : date('d/m/Y', strtotime($tanggal)) ?>: <?= count($antreans) ?> Pasien
+            </span>
+        </div>
     </div>
 
     <?php if (empty($antreans)): ?>
         <div class="card empty-state">
             <?= render_mascot('happy', 110) ?>
             <div class="empty-state-title">Belum Ada Pasien Check-In</div>
-            <div class="empty-state-desc">Belum ada pasien yang melakukan check-in di meja resepsionis untuk jadwal hari ini.</div>
+            <div class="empty-state-desc">Belum ada pasien yang melakukan check-in di meja resepsionis untuk jadwal <?= $is_today ? 'hari ini' : 'tanggal ' . tanggal_indo($tanggal, true) ?>.</div>
         </div>
     <?php else: ?>
         <div style="display:flex; flex-direction:column; gap:16px;">
@@ -155,6 +176,7 @@ render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter) {
                     <?php if ($a['status'] === 'menunggu' || $a['status'] === 'ditunda'): ?>
                         <form action="<?= base_url('dokter/panel_antrian.php') ?>" method="POST" class="d-inline">
                             <?= csrf_field() ?>
+                            <input type="hidden" name="tanggal" value="<?= e($tanggal) ?>">
                             <input type="hidden" name="action" value="panggil">
                             <input type="hidden" name="id_antrian" value="<?= $a['id_antrian'] ?>">
                             <button type="submit" class="btn btn-secondary btn-sm">
@@ -166,6 +188,7 @@ render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter) {
                     <?php if ($a['status'] === 'dipanggil'): ?>
                         <form action="<?= base_url('dokter/panel_antrian.php') ?>" method="POST" class="d-inline">
                             <?= csrf_field() ?>
+                            <input type="hidden" name="tanggal" value="<?= e($tanggal) ?>">
                             <input type="hidden" name="action" value="panggil">
                             <input type="hidden" name="id_antrian" value="<?= $a['id_antrian'] ?>">
                             <button type="submit" class="btn btn-ghost btn-sm">
