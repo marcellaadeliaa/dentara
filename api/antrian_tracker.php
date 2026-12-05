@@ -38,6 +38,7 @@ try {
     $current = $stmt_current->fetch();
 
     // Mask nama pasien untuk privasi publik (contoh: Ah*** Da***)
+    $ruang = resolve_info_ruang_dokter($pdo, (int)$dokter_id, $today);
     if ($current) {
         $words = explode(' ', $current['nama_pasien'] ?? '');
         $masked = [];
@@ -45,11 +46,14 @@ try {
             $masked[] = (strlen($w) > 2) ? substr($w, 0, 2) . '***' : $w;
         }
         $current['nama_pasien_masked'] = implode(' ', $masked);
+        $current['kode_antrian_display'] = format_kode_antrian($current['kode_antrian'] ?? null, (int)$current['nomor_antrian'], $ruang['prefix']);
+        $current['kode_ruangan'] = $current['kode_ruangan'] ?: $ruang['kode_ruangan'];
+        $current['nama_ruangan'] = $current['nama_ruangan'] ?: $ruang['nama_ruangan'];
     }
 
     // 3. Daftar antrean menunggu
     $stmt_waiting = $pdo->prepare("
-        SELECT a.nomor_antrian, a.prioritas, a.status
+        SELECT a.nomor_antrian, a.kode_antrian, a.kode_ruangan, a.nama_ruangan, a.prioritas, a.status
         FROM antrian a
         WHERE a.id_dokter = ? AND a.tanggal = ? AND a.status = 'menunggu'
         ORDER BY a.prioritas DESC, a.nomor_antrian ASC
@@ -57,12 +61,18 @@ try {
     ");
     $stmt_waiting->execute([$dokter_id, $today]);
     $waiting_list = $stmt_waiting->fetchAll();
+    foreach ($waiting_list as &$wl) {
+        $wl['kode_antrian_display'] = format_kode_antrian($wl['kode_antrian'] ?? null, (int)$wl['nomor_antrian'], $ruang['prefix']);
+        $wl['kode_ruangan'] = $wl['kode_ruangan'] ?: $ruang['kode_ruangan'];
+        $wl['nama_ruangan'] = $wl['nama_ruangan'] ?: $ruang['nama_ruangan'];
+    }
+    unset($wl);
 
     // 4. Jika ada input kode booking atau nomor HP pasien
     $my_queue = null;
     if ($kode) {
         $stmt_my = $pdo->prepare("
-            SELECT a.*, r.kode_booking, r.tanggal,
+            SELECT a.*, r.kode_booking, r.tanggal, r.jam as jam_reservasi, r.id_dokter as res_id_dokter,
                    COALESCE(p.nama_pasien, r.nama_tamu) as nama_pasien,
                    u.nama_lengkap as nama_dokter
             FROM reservasi r
@@ -78,14 +88,17 @@ try {
         $res = $stmt_my->fetch();
 
         if ($res) {
+            $ruang_my = resolve_info_ruang_dokter($pdo, (int)$res['res_id_dokter'], $today, $res['jam_reservasi'] ?? null);
             if (!$res['nomor_antrian']) {
                 $my_queue = [
-                    'found'         => true,
-                    'status_cek'    => 'belum_checkin',
-                    'kode_booking'  => $res['kode_booking'],
-                    'nama_pasien'   => $res['nama_pasien'],
-                    'nama_dokter'   => $res['nama_dokter'],
-                    'pesan'         => 'Reservasi terdaftar tetapi Anda belum melakukan check-in di klinik.'
+                    'found'          => true,
+                    'status_cek'     => 'belum_checkin',
+                    'kode_booking'   => $res['kode_booking'],
+                    'nama_pasien'    => $res['nama_pasien'],
+                    'nama_dokter'    => $res['nama_dokter'],
+                    'nama_ruangan'   => $ruang_my['nama_ruangan'],
+                    'prefix_antrian' => $ruang_my['prefix'],
+                    'pesan'          => 'Reservasi terdaftar di ' . $ruang_my['nama_ruangan'] . ' tetapi Anda belum melakukan check-in di klinik.'
                 ];
             } else {
                 // Hitung sisa pasien di depan nomor ini
@@ -106,17 +119,21 @@ try {
                 }
 
                 $estimasi_menit = $sisa * 20; // Rata-rata 20 menit per pasien
+                $kode_my = format_kode_antrian($res['kode_antrian'] ?? null, (int)$res['nomor_antrian'], $ruang_my['prefix']);
 
                 $my_queue = [
-                    'found'          => true,
-                    'status_cek'     => 'terdaftar',
-                    'status_antrian' => $res['status'],
-                    'nomor_antrian'  => $res['nomor_antrian'],
-                    'kode_booking'   => $res['kode_booking'],
-                    'nama_pasien'    => $res['nama_pasien'],
-                    'nama_dokter'    => $res['nama_dokter'],
-                    'sisa_pasien'    => $sisa,
-                    'estimasi_menit' => $estimasi_menit
+                    'found'                => true,
+                    'status_cek'           => 'terdaftar',
+                    'status_antrian'       => $res['status'],
+                    'nomor_antrian'        => $res['nomor_antrian'],
+                    'kode_antrian_display' => $kode_my,
+                    'kode_ruangan'         => $res['kode_ruangan'] ?: $ruang_my['kode_ruangan'],
+                    'nama_ruangan'         => $res['nama_ruangan'] ?: $ruang_my['nama_ruangan'],
+                    'kode_booking'         => $res['kode_booking'],
+                    'nama_pasien'          => $res['nama_pasien'],
+                    'nama_dokter'          => $res['nama_dokter'],
+                    'sisa_pasien'          => $sisa,
+                    'estimasi_menit'       => $estimasi_menit
                 ];
             }
         } else {
@@ -129,6 +146,7 @@ try {
 
     echo json_encode([
         'status'         => true,
+        'room_info'      => $ruang,
         'current_call'   => $current,
         'waiting_list'   => $waiting_list,
         'my_queue'       => $my_queue,

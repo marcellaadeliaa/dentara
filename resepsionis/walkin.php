@@ -77,7 +77,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt_res->execute([$kode_booking, $id_pasien, $id_dokter, $id_layanan, $today, $keluhan]);
         $id_reservasi = (int)$pdo->lastInsertId();
 
-        // 3. Generate Nomor Antrean Berurutan Hari Ini
+        // 3. Generate Nomor Antrean Berurutan Hari Ini + Info Ruangan Jadwal
+        $ruang = resolve_info_ruang_dokter($pdo, $id_dokter, $today, date('H:i'));
         $stmt_next = $pdo->prepare("
             SELECT COALESCE(MAX(nomor_antrian), 0) + 1 
             FROM antrian 
@@ -85,19 +86,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
         $stmt_next->execute([$id_dokter, $today]);
         $nomor_antrian = (int)$stmt_next->fetchColumn();
+        $kode_antrian  = format_kode_antrian(null, $nomor_antrian, $ruang['prefix']);
 
         // 4. Masukkan ke Antrian
         $stmt_ant = $pdo->prepare("
-            INSERT INTO antrian (id_reservasi, id_dokter, tanggal, nomor_antrian, prioritas, alasan_prioritas, status, waktu_checkin)
-            VALUES (?, ?, ?, ?, ?, ?, 'menunggu', CURRENT_TIMESTAMP)
+            INSERT INTO antrian (id_reservasi, id_dokter, tanggal, nomor_antrian, kode_antrian, kode_ruangan, nama_ruangan, prioritas, alasan_prioritas, status, waktu_checkin)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu', CURRENT_TIMESTAMP)
         ");
-        $stmt_ant->execute([$id_reservasi, $id_dokter, $today, $nomor_antrian, $prioritas, $alasan_prio ?: null]);
+        $stmt_ant->execute([
+            $id_reservasi,
+            $id_dokter,
+            $today,
+            $nomor_antrian,
+            $kode_antrian,
+            $ruang['kode_ruangan'],
+            $ruang['nama_ruangan'],
+            $prioritas,
+            $alasan_prio ?: null
+        ]);
 
         $pdo->commit();
 
-        catat_log($pdo, 'WALKIN_CHECKIN', "Pasien walk-in #{$id_pasien} berhasil didaftarkan ke antrean A-" . sprintf('%03d', $nomor_antrian));
+        catat_log($pdo, 'WALKIN_CHECKIN', "Pasien walk-in #{$id_pasien} berhasil didaftarkan ke antrean {$kode_antrian} ({$ruang['nama_ruangan']})");
 
-        set_flash('success', 'Walk-In Berhasil!', "Pasien langsung masuk ke antrean dokter dengan Nomor A-" . sprintf('%03d', $nomor_antrian));
+        set_flash('success', 'Walk-In Berhasil!', "Pasien masuk ke {$ruang['nama_ruangan']} dengan Nomor Antrean {$kode_antrian}");
         header('Location: ' . base_url('resepsionis/dashboard_antrian.php'));
         exit;
 
@@ -124,7 +136,8 @@ render_staff_layout('Registrasi Pasien Walk-In Langsung', function() {
     $hari_ini = $hari_map[date('D')];
 
     $stmt_doc = $pdo->prepare("
-        SELECT d.id_dokter, d.spesialisasi, u.nama_lengkap, jpd.jam_mulai, jpd.jam_selesai, jpd.kuota_per_hari
+        SELECT d.id_dokter, d.spesialisasi, d.kode_dokter, d.kode_ruangan_default, d.ruangan_default,
+               u.nama_lengkap, jpd.jam_mulai, jpd.jam_selesai, jpd.kuota_per_hari, jpd.kode_ruangan, jpd.nama_ruangan
         FROM dokter d
         JOIN pengguna u ON d.id_pengguna = u.id_pengguna
         JOIN jadwal_praktik_dokter jpd ON jpd.id_dokter = d.id_dokter
@@ -153,9 +166,13 @@ render_staff_layout('Registrasi Pasien Walk-In Langsung', function() {
                 <label class="form-label required font-bold">Pilih Dokter Praktik Hari Ini (<?= $hari_ini ?>):</label>
                 <select name="id_dokter" class="form-control" required>
                     <option value="">-- Pilih Dokter Praktik --</option>
-                    <?php foreach ($dokters as $doc): ?>
+                    <?php foreach ($dokters as $doc):
+                        $kr = strtoupper(trim((string)($doc['kode_ruangan'] ?: ($doc['kode_ruangan_default'] ?: 'R1'))));
+                        $nr = trim((string)($doc['nama_ruangan'] ?: ($doc['ruangan_default'] ?: 'Ruang 1')));
+                        $kd = strtoupper(trim((string)($doc['kode_dokter'] ?: 'D')));
+                    ?>
                         <option value="<?= $doc['id_dokter'] ?>">
-                            <?= e($doc['nama_lengkap']) ?> (Spesialis <?= e($doc['spesialisasi']) ?>) &bull; Jam: <?= substr($doc['jam_mulai'], 0, 5) ?> - <?= substr($doc['jam_selesai'], 0, 5) ?> WIB
+                            <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?>) &bull; <?= e($nr) ?> [Kode: <?= e($kr . $kd) ?>-xxx] &bull; Jam: <?= substr($doc['jam_mulai'], 0, 5) ?> - <?= substr($doc['jam_selesai'], 0, 5) ?> WIB
                         </option>
                     <?php endforeach; ?>
                 </select>

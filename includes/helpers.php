@@ -386,3 +386,478 @@ function render_mascot(string $mood = 'happy', int $size = 140): string {
 SVG;
 }
 
+/**
+ * Ambil rincian pasien & perhitungan fee sharing untuk seorang dokter pada periode YYYY-MM
+ */
+function get_fee_sharing_detail_pasien(PDO $pdo, int $id_dokter, string $periode): array {
+    $stmt_dok = $pdo->prepare("
+        SELECT d.id_dokter, d.spesialisasi, d.no_str, d.persen_fee, u.nama_lengkap
+        FROM dokter d
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        WHERE d.id_dokter = ?
+        LIMIT 1
+    ");
+    $stmt_dok->execute([$id_dokter]);
+    $dokter = $stmt_dok->fetch();
+
+    $persen_fee = (float)($dokter['persen_fee'] ?? 0);
+
+    $stmt = $pdo->prepare("
+        SELECT
+            rm.id_rekam,
+            rm.tanggal_periksa,
+            rm.created_at,
+            rm.asesmen,
+            p.id_pasien,
+            p.no_rm,
+            COALESCE(p.nama_pasien, r.nama_tamu, 'Pasien') AS nama_pasien,
+            a.id_antrian,
+            a.nomor_antrian,
+            a.kode_antrian,
+            a.nama_ruangan,
+            r.kode_booking,
+            t.id_tagihan,
+            t.status AS status_tagihan,
+            t.biaya_konsultasi,
+            t.biaya_tindakan,
+            t.total_biaya,
+            (SELECT pem.no_kuitansi
+             FROM pembayaran pem
+             WHERE pem.id_tagihan = t.id_tagihan
+             ORDER BY pem.id_pembayaran DESC
+             LIMIT 1) AS no_kuitansi
+        FROM rekam_medis rm
+        LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
+        LEFT JOIN antrian a ON rm.id_antrian = a.id_antrian
+        LEFT JOIN reservasi r ON a.id_reservasi = r.id_reservasi
+        LEFT JOIN tagihan t ON a.id_antrian = t.id_antrian
+        WHERE rm.id_dokter = ? AND DATE_FORMAT(rm.tanggal_periksa, '%Y-%m') = ?
+        ORDER BY rm.tanggal_periksa DESC, rm.id_rekam DESC
+    ");
+    $stmt->execute([$id_dokter, $periode]);
+    $visits = $stmt->fetchAll();
+
+    $tindakan_by_rekam = [];
+    if (!empty($visits)) {
+        $rekam_ids = array_map(fn($v) => (int)$v['id_rekam'], $visits);
+        $placeholders = implode(',', array_fill(0, count($rekam_ids), '?'));
+        $stmt_act = $pdo->prepare("
+            SELECT rt.id_rekam, rt.nomor_gigi, rt.jumlah, rt.tarif_saat_itu, l.nama_layanan
+            FROM rekam_tindakan rt
+            JOIN layanan l ON rt.id_layanan = l.id_layanan
+            WHERE rt.id_rekam IN ({$placeholders})
+            ORDER BY rt.id ASC
+        ");
+        $stmt_act->execute($rekam_ids);
+        foreach ($stmt_act->fetchAll() as $act) {
+            $rid = (int)$act['id_rekam'];
+            $qty = max(1, (int)$act['jumlah']);
+            $tarif = (float)$act['tarif_saat_itu'];
+            $tindakan_by_rekam[$rid][] = [
+                'nama_layanan'   => $act['nama_layanan'],
+                'nomor_gigi'     => $act['nomor_gigi'],
+                'jumlah'         => $qty,
+                'tarif_saat_itu' => $tarif,
+                'subtotal'       => $qty * $tarif,
+            ];
+        }
+    }
+
+    $summary = [
+        'total_ditangani'     => 0,
+        'pasien_lunas'        => 0,
+        'pasien_belum_lunas'  => 0,
+        'omset_lunas'         => 0.0,
+        'omset_pending'       => 0.0,
+        'nominal_fee_lunas'   => 0.0,
+        'nominal_fee_pending' => 0.0,
+    ];
+
+    $items = [];
+    foreach ($visits as $v) {
+        $rid = (int)$v['id_rekam'];
+        $tindakan_list = $tindakan_by_rekam[$rid] ?? [];
+        $omset = 0.0;
+        foreach ($tindakan_list as $tl) {
+            $omset += $tl['subtotal'];
+        }
+        $fee = ($omset * $persen_fee) / 100;
+        $is_lunas = ($v['status_tagihan'] === 'lunas');
+        $masuk_fee = ($is_lunas && $omset > 0);
+
+        $summary['total_ditangani']++;
+        if ($is_lunas) {
+            $summary['pasien_lunas']++;
+            $summary['omset_lunas'] += $omset;
+            $summary['nominal_fee_lunas'] += $fee;
+        } else {
+            $summary['pasien_belum_lunas']++;
+            $summary['omset_pending'] += $omset;
+            $summary['nominal_fee_pending'] += $fee;
+        }
+
+        $v['tindakan_list'] = $tindakan_list;
+        $v['omset_tindakan'] = $omset;
+        $v['nominal_fee'] = $fee;
+        $v['is_lunas'] = $is_lunas;
+        $v['masuk_fee'] = $masuk_fee;
+        $items[] = $v;
+    }
+
+    return [
+        'dokter'  => $dokter ?: null,
+        'items'   => $items,
+        'summary' => $summary,
+    ];
+}
+
+/**
+ * Ambil rekap fee sharing seluruh dokter pada periode YYYY-MM
+ */
+function get_fee_sharing_rekap(PDO $pdo, string $periode): array {
+    $dokters = $pdo->query("
+        SELECT d.id_dokter, u.nama_lengkap, d.spesialisasi, d.persen_fee, d.no_str
+        FROM dokter d
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        ORDER BY u.nama_lengkap ASC
+    ")->fetchAll();
+
+    $stmt_lock = $pdo->prepare("
+        SELECT *
+        FROM fee_sharing
+        WHERE id_dokter = ? AND periode_bulan = ?
+        ORDER BY id_fee DESC
+        LIMIT 1
+    ");
+
+    $result = [];
+    foreach ($dokters as $d) {
+        $detail = get_fee_sharing_detail_pasien($pdo, (int)$d['id_dokter'], $periode);
+        $sum = $detail['summary'];
+
+        $stmt_lock->execute([(int)$d['id_dokter'], $periode]);
+        $lock = $stmt_lock->fetch();
+
+        $result[] = [
+            'id_dokter'             => (int)$d['id_dokter'],
+            'nama_lengkap'          => $d['nama_lengkap'],
+            'spesialisasi'          => $d['spesialisasi'],
+            'persen_fee'            => (float)$d['persen_fee'],
+            'no_str'                => $d['no_str'],
+            'jumlah_pasien'         => $sum['pasien_lunas'],
+            'total_ditangani'       => $sum['total_ditangani'],
+            'pasien_belum_lunas'    => $sum['pasien_belum_lunas'],
+            'omset_tindakan'        => $sum['omset_lunas'],
+            'omset_pending'         => $sum['omset_pending'],
+            'nominal_fee'           => $sum['nominal_fee_lunas'],
+            'nominal_fee_pending'   => $sum['nominal_fee_pending'],
+            'id_fee'                => $lock['id_fee'] ?? null,
+            'nominal_tersimpan'     => $lock['nominal_fee'] ?? null,
+            'jumlah_pasien_kunci'   => $lock['jumlah_pasien'] ?? null,
+            'locked_at'             => $lock['created_at'] ?? null,
+            'detail_pasien'         => $detail['items'],
+        ];
+    }
+
+    return $result;
+}
+
+/**
+ * Cek ketersediaan jadwal praktik, cuti, hari libur, dan kuota dokter pada tanggal tertentu
+ */
+function cek_ketersediaan_jadwal_dokter(PDO $pdo, int $dokter_id, string $tanggal): array {
+    if ($dokter_id <= 0 || empty($tanggal)) {
+        return ['status' => false, 'message' => 'Parameter dokter dan tanggal wajib diisi.'];
+    }
+    if ($tanggal < date('Y-m-d')) {
+        return ['status' => false, 'message' => 'Tanggal kunjungan tidak boleh di masa lampau.'];
+    }
+
+    // 1. Cek Libur Mendadak
+    $stmt_libur = $pdo->prepare("SELECT alasan FROM libur_mendadak WHERE tanggal_libur = ? AND status = 'aktif'");
+    $stmt_libur->execute([$tanggal]);
+    $libur = $stmt_libur->fetchColumn();
+    if ($libur) {
+        return ['status' => false, 'message' => "Klinik libur pada tanggal " . tanggal_indo($tanggal) . " ({$libur})."];
+    }
+
+    // 2. Cek Hari Operasional Klinik
+    $hari_map = [
+        'Sun' => 'Minggu', 'Mon' => 'Senin', 'Tue' => 'Selasa',
+        'Wed' => 'Rabu', 'Thu' => 'Kamis', 'Fri' => 'Jumat', 'Sat' => 'Sabtu'
+    ];
+    $hari_booking = $hari_map[date('D', strtotime($tanggal))];
+
+    $stmt_klinik = $pdo->prepare("SELECT status FROM jadwal_klinik WHERE hari = ?");
+    $stmt_klinik->execute([$hari_booking]);
+    $status_klinik = $stmt_klinik->fetchColumn();
+    if ($status_klinik === 'Tutup') {
+        return ['status' => false, 'message' => "Klinik tutup pada hari {$hari_booking}."];
+    }
+
+    // 3. Cek Cuti Dokter
+    $stmt_cuti = $pdo->prepare("SELECT alasan FROM cuti_dokter WHERE id_dokter = ? AND ? BETWEEN tanggal_mulai AND tanggal_selesai AND status = 'aktif'");
+    $stmt_cuti->execute([$dokter_id, $tanggal]);
+    $alasan_cuti = $stmt_cuti->fetchColumn();
+    if ($alasan_cuti) {
+        return ['status' => false, 'message' => "Dokter sedang cuti pada tanggal tersebut: {$alasan_cuti}."];
+    }
+
+    // 4. Cek Jadwal Praktik Dokter
+    $stmt_j = $pdo->prepare("SELECT * FROM jadwal_praktik_dokter WHERE id_dokter = ? AND hari = ? AND status = 'aktif' LIMIT 1");
+    $stmt_j->execute([$dokter_id, $hari_booking]);
+    $jadwal = $stmt_j->fetch();
+
+    if (!$jadwal) {
+        return ['status' => false, 'message' => "Dokter tidak memiliki jadwal praktik pada hari {$hari_booking}."];
+    }
+
+    // 5. Hitung Kuota Terisi
+    $stmt_res = $pdo->prepare("SELECT COUNT(*) FROM reservasi WHERE id_dokter = ? AND tanggal = ? AND status != 'dibatalkan'");
+    $stmt_res->execute([$dokter_id, $tanggal]);
+    $terisi = (int)$stmt_res->fetchColumn();
+
+    $kuota_total = (int)$jadwal['kuota_per_hari'];
+    $sisa = max(0, $kuota_total - $terisi);
+
+    if ($sisa <= 0) {
+        return ['status' => false, 'message' => "Kuota antrean dokter tanggal " . tanggal_indo($tanggal) . " sudah penuh ({$terisi}/{$kuota_total})."];
+    }
+
+    return [
+        'status'      => true,
+        'message'     => 'Jadwal tersedia.',
+        'hari'        => $hari_booking,
+        'jam_mulai'   => substr($jadwal['jam_mulai'], 0, 5),
+        'jam_selesai' => substr($jadwal['jam_selesai'], 0, 5),
+        'kuota_total' => $kuota_total,
+        'terisi'      => $terisi,
+        'sisa'        => $sisa,
+    ];
+}
+
+/**
+ * Buat reservasi pasien (dapat dipakai dari form booking pasien maupun auto-booking dokter)
+ * @throws Exception jika jadwal tidak tersedia atau data kurang lengkap
+ */
+function buat_reservasi_pasien(PDO $pdo, array $data): array {
+    $id_dokter  = (int)($data['id_dokter'] ?? 0);
+    $id_pasien  = !empty($data['id_pasien']) ? (int)$data['id_pasien'] : null;
+    $id_layanan = !empty($data['id_layanan']) ? (int)$data['id_layanan'] : null;
+    $tanggal    = trim((string)($data['tanggal'] ?? ''));
+    $jam        = trim((string)($data['jam'] ?? '09:00:00'));
+    $keluhan    = trim((string)($data['keluhan'] ?? ''));
+    $nama_tamu  = trim((string)($data['nama_tamu'] ?? ''));
+    $no_hp_tamu = trim((string)($data['no_hp_tamu'] ?? ''));
+    $sumber     = ($data['sumber'] ?? 'online') === 'walkin' ? 'walkin' : 'online';
+    $id_plan    = !empty($data['id_plan']) ? (int)$data['id_plan'] : 0;
+
+    $avail = cek_ketersediaan_jadwal_dokter($pdo, $id_dokter, $tanggal);
+    if (!$avail['status']) {
+        throw new Exception($avail['message']);
+    }
+
+    $kode_booking = generate_kode_booking($pdo);
+
+    $stmt_ins = $pdo->prepare("
+        INSERT INTO reservasi (kode_booking, id_pasien, nama_tamu, no_hp_tamu, id_dokter, id_layanan, tanggal, jam, keluhan, status, sumber)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'dikonfirmasi', ?)
+    ");
+    $stmt_ins->execute([
+        $kode_booking,
+        $id_pasien,
+        $id_pasien ? null : $nama_tamu,
+        $id_pasien ? null : $no_hp_tamu,
+        $id_dokter,
+        $id_layanan,
+        $tanggal,
+        $jam,
+        $keluhan !== '' ? $keluhan : null,
+        $sumber,
+    ]);
+    $id_reservasi = (int)$pdo->lastInsertId();
+
+    if ($id_plan > 0 && $id_pasien) {
+        $stmt_tp = $pdo->prepare("
+            UPDATE treatment_plan
+            SET id_reservasi = ?, status = 'dijalani'
+            WHERE id_plan = ? AND id_pasien = ?
+        ");
+        $stmt_tp->execute([$id_reservasi, $id_plan, $id_pasien]);
+    }
+
+    if ($id_pasien && empty($data['skip_default_notif'])) {
+        kirim_notifikasi_pasien(
+            $pdo,
+            $id_pasien,
+            'Reservasi Berhasil!',
+            "Reservasi Anda berhasil dibuat dengan Kode Booking: {$kode_booking} untuk tanggal " . tanggal_indo($tanggal, true) . " pukul " . substr($jam, 0, 5) . " WIB."
+        );
+    }
+
+    return [
+        'id_reservasi' => $id_reservasi,
+        'kode_booking' => $kode_booking,
+    ];
+}
+
+/**
+ * Ambil daftar rencana konsultasi / kontrol lanjutan aktif milik pasien
+ */
+function get_rencana_kontrol_pasien(PDO $pdo, int $id_pasien): array {
+    if ($id_pasien <= 0) {
+        return [];
+    }
+    $stmt = $pdo->prepare("
+        SELECT tp.*,
+               u.nama_lengkap AS nama_dokter,
+               d.spesialisasi,
+               res.kode_booking,
+               res.tanggal AS tanggal_booking,
+               res.jam AS jam_booking,
+               res.status AS status_booking
+        FROM treatment_plan tp
+        JOIN dokter d ON tp.id_dokter = d.id_dokter
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        LEFT JOIN reservasi res ON tp.id_reservasi = res.id_reservasi AND res.status != 'dibatalkan'
+        WHERE tp.id_pasien = ?
+          AND tp.status IN ('direncanakan', 'dijalani')
+          AND (res.id_reservasi IS NULL OR res.status != 'selesai')
+        ORDER BY (tp.tanggal_kontrol_berikut IS NULL) ASC, tp.tanggal_kontrol_berikut ASC, tp.id_plan DESC
+    ");
+    $stmt->execute([$id_pasien]);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Tentukan kode dokter, kode ruangan, nama ruangan, dan prefix kode antrean (mis. R1B)
+ * berdasarkan jadwal praktik aktif dokter pada hari dari $tanggal, fallback ke ruang default dokter.
+ */
+function resolve_info_ruang_dokter(PDO $pdo, int $id_dokter, ?string $tanggal = null, ?string $jam = null): array {
+    $stmtDoc = $pdo->prepare("
+        SELECT d.id_dokter, d.kode_dokter, d.kode_ruangan_default, d.ruangan_default, u.nama_lengkap
+        FROM dokter d
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        WHERE d.id_dokter = ?
+        LIMIT 1
+    ");
+    $stmtDoc->execute([$id_dokter]);
+    $doc = $stmtDoc->fetch();
+
+    $kode_dokter = strtoupper(trim((string)($doc['kode_dokter'] ?? '')));
+    if ($kode_dokter === '' && !empty($doc['nama_lengkap'])) {
+        $cleanName = preg_replace('/,.*$/', '', (string)$doc['nama_lengkap']);
+        $cleanName = trim((string)preg_replace('/^(?:drg?\.?|prof\.?)\s+/i', '', $cleanName));
+        $kode_dokter = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $cleanName), 0, 1)) ?: 'D';
+    }
+    if ($kode_dokter === '') {
+        $kode_dokter = 'D' . max(1, $id_dokter);
+    }
+
+    $kode_ruangan = strtoupper(trim((string)($doc['kode_ruangan_default'] ?? ''))) ?: 'R1';
+    $nama_ruangan = trim((string)($doc['ruangan_default'] ?? '')) ?: 'Ruang 1';
+
+    $tgl = $tanggal ?: date('Y-m-d');
+    $ts = strtotime($tgl);
+    if ($ts !== false && $id_dokter > 0) {
+        $hari_map = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        $hari = $hari_map[(int)date('w', $ts)] ?? 'Senin';
+        $stmtJadwal = $pdo->prepare("
+            SELECT kode_ruangan, nama_ruangan, jam_mulai, jam_selesai
+            FROM jadwal_praktik_dokter
+            WHERE id_dokter = ? AND hari = ? AND status = 'aktif'
+            ORDER BY jam_mulai ASC, id_jadwal ASC
+        ");
+        $stmtJadwal->execute([$id_dokter, $hari]);
+        $jadwals = $stmtJadwal->fetchAll();
+
+        if (!empty($jadwals)) {
+            $chosen = $jadwals[0];
+            $jamCheck = $jam ? substr(trim($jam), 0, 5) : '';
+            if ($jamCheck !== '') {
+                foreach ($jadwals as $row) {
+                    $mulai = substr((string)$row['jam_mulai'], 0, 5);
+                    $selesai = substr((string)$row['jam_selesai'], 0, 5);
+                    if ($jamCheck >= $mulai && $jamCheck <= $selesai) {
+                        $chosen = $row;
+                        break;
+                    }
+                }
+            }
+            if (trim((string)($chosen['kode_ruangan'] ?? '')) !== '') {
+                $kode_ruangan = strtoupper(trim((string)$chosen['kode_ruangan']));
+            }
+            if (trim((string)($chosen['nama_ruangan'] ?? '')) !== '') {
+                $nama_ruangan = trim((string)$chosen['nama_ruangan']);
+            }
+        }
+    }
+
+    return [
+        'kode_dokter'  => $kode_dokter,
+        'kode_ruangan' => $kode_ruangan,
+        'nama_ruangan' => $nama_ruangan,
+        'prefix'       => $kode_ruangan . $kode_dokter,
+    ];
+}
+
+/**
+ * Format tampilan kode antrean: prioritaskan snapshot kode_antrian (mis. R1B-001).
+ */
+function format_kode_antrian(?string $kode_antrian_snapshot, int $nomor_antrian, string $fallback_prefix = 'A'): string {
+    $snap = trim((string)$kode_antrian_snapshot);
+    if ($snap !== '') {
+        return $snap;
+    }
+    $prefix = strtoupper(trim($fallback_prefix)) ?: 'A';
+    return $prefix . '-' . sprintf('%03d', max(0, $nomor_antrian));
+}
+
+/**
+ * Sarankan kode inisial dokter yang unik dari nama lengkap (mengabaikan gelar drg./dr./Sp.*).
+ */
+function suggest_kode_dokter(PDO $pdo, string $nama_lengkap, int $exclude_id_dokter = 0): string {
+    $clean = preg_replace('/,.*$/', '', $nama_lengkap);
+    $clean = preg_replace('/\b(?:drg?|prof)\b\.?/i', '', (string)$clean);
+    preg_match_all('/[A-Za-z]+/', (string)$clean, $matches);
+    $words = $matches[0] ?? [];
+
+    $candidates = [];
+    if (!empty($words)) {
+        $first = strtoupper($words[0]);
+        $candidates[] = substr($first, 0, 1);
+        if (isset($words[1])) {
+            $candidates[] = substr($first, 0, 1) . strtoupper(substr($words[1], 0, 1));
+        }
+        if (strlen($first) >= 2) {
+            $candidates[] = substr($first, 0, 2);
+        }
+        if (strlen($first) >= 3) {
+            $candidates[] = substr($first, 0, 3);
+        }
+    }
+    if (empty($candidates)) {
+        $candidates[] = 'D';
+    }
+
+    $base = $candidates[0];
+    for ($i = 1; $i <= 99; $i++) {
+        $candidates[] = $base . $i;
+    }
+
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM dokter WHERE kode_dokter = ? AND id_dokter != ?");
+    foreach (array_values(array_unique($candidates)) as $cand) {
+        $cand = substr(strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $cand)), 0, 10);
+        if ($cand === '') continue;
+        $stmt->execute([$cand, $exclude_id_dokter]);
+        if ((int)$stmt->fetchColumn() === 0) {
+            return $cand;
+        }
+    }
+
+    return 'D' . time();
+}
+
+
+
+

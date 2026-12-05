@@ -285,6 +285,11 @@ $stmt_od = $pdo->prepare("SELECT * FROM odontogram WHERE id_rekam = ? OR id_pasi
 $stmt_od->execute([$id_rm, $rm['id_pasien']]);
 $odontos = $stmt_od->fetchAll();
 
+// Treatment Plan / Rencana Kunjungan Lanjutan
+$stmt_tp = $pdo->prepare("SELECT * FROM treatment_plan WHERE id_rekam = ? LIMIT 1");
+$stmt_tp->execute([$id_rm]);
+$treatment_plan = $stmt_tp->fetch();
+
 // Info Klinik
 $stmt_k = $pdo->query("SELECT * FROM pengaturan_klinik LIMIT 1");
 $klinik = $stmt_k->fetch();
@@ -935,15 +940,16 @@ $klinik = $stmt_k->fetch();
         <!-- IV. Terapi Resep Obat -->
         <?php if (!empty($reseps)): ?>
         <div class="section-header">
-            <i class="bx bx-capsule"></i> IV. Terapi Obat & Resep Farmasi
+            <i class="bx bx-capsule"></i> IV. Terapi Obat &amp; Resep Farmasi
         </div>
         <table class="table-data">
             <thead>
                 <tr>
-                    <th>Nama Obat & Sediaan</th>
+                    <th>Nama Obat &amp; Sediaan</th>
                     <th style="width: 90px; text-align:center;">Jumlah</th>
-                    <th style="width: 90px;">Dosis</th>
-                    <th>Aturan Pakai / Signa</th>
+                    <th style="width: 75px;">Dosis</th>
+                    <th style="width: 75px; text-align:center;">Lama</th>
+                    <th>Aturan Pakai &amp; Catatan</th>
                 </tr>
             </thead>
             <tbody>
@@ -951,12 +957,31 @@ $klinik = $stmt_k->fetch();
                 <tr>
                     <td><strong><?= e($rx['nama_obat']) ?></strong></td>
                     <td style="text-align:center;"><?= $rx['jumlah'] ?> <?= e($rx['satuan']) ?></td>
-                    <td><?= e($rx['dosis']) ?></td>
-                    <td><strong><?= e($rx['aturan_pakai']) ?></strong></td>
+                    <td><?= e($rx['dosis'] ?: '-') ?></td>
+                    <td style="text-align:center;"><?= !empty($rx['lama_hari']) ? (int)$rx['lama_hari'] . ' hari' : '-' ?></td>
+                    <td>
+                        <strong><?= e($rx['aturan_pakai'] ?: '-') ?></strong>
+                        <?php if (!empty($rx['catatan'])): ?>
+                            <div style="font-size:9px; color:#92400E; margin-top:2px;">Catatan: <?= e($rx['catatan']) ?></div>
+                        <?php endif; ?>
+                    </td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
+        <?php endif; ?>
+
+        <!-- V. Rencana Kunjungan Lanjutan (Jika Ada) -->
+        <?php if (!empty($treatment_plan)): ?>
+        <div class="section-header">
+            <i class="bx bx-calendar-event"></i> V. Rencana Kunjungan Lanjutan
+        </div>
+        <div style="background:#F8FAFC; border:1px solid var(--border); border-radius:6px; padding:8px 10px; margin-bottom:10px; font-size:10px;">
+            <div><strong>Rencana:</strong> <?= e($treatment_plan['rencana']) ?></div>
+            <?php if (!empty($treatment_plan['tanggal_kontrol_berikut'])): ?>
+                <div style="margin-top:3px;"><strong>Tanggal Kontrol Anjuran:</strong> <?= tanggal_indo($treatment_plan['tanggal_kontrol_berikut'], true) ?></div>
+            <?php endif; ?>
+        </div>
         <?php endif; ?>
 
         <!-- Pengesahan & Tanda Tangan Dokter -->

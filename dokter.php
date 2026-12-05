@@ -109,8 +109,12 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
                         <h2 style="font-size:22px; margin:0;"><?= e($doc['nama_lengkap']) ?></h2>
                         <span class="badge badge-purple" style="font-size:13px;">Spesialis <?= e($doc['spesialisasi']) ?></span>
                     </div>
-                    <div class="text-muted mb-3" style="font-size:13px;">
+                    <div class="text-muted mb-3 d-flex flex-wrap gap-3" style="font-size:13px;">
                         <span><i class="bx bx-certification text-primary"></i> No. STR: <?= e($doc['no_str']) ?></span>
+                        <span><i class="bx bx-door-open text-primary"></i> Ruang Default: <?= e($doc['ruangan_default'] ?: 'Ruang 1') ?></span>
+                        <?php if (!empty($doc['kode_dokter'])): ?>
+                            <span><i class="bx bx-hash text-primary"></i> Kode Dokter: <strong><?= e($doc['kode_dokter']) ?></strong></span>
+                        <?php endif; ?>
                     </div>
                     <p class="text-muted" style="font-size:14px; line-height:1.6; margin-bottom:16px;">
                         <?= e($doc['bio']) ?>
@@ -135,10 +139,16 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
                         <?php else: ?>
                             <?php foreach ($jadwal as $j): 
                                 $isCuti = $cuti_aktif ? true : false;
+                                $kode_r_j = strtoupper(trim((string)($j['kode_ruangan'] ?: ($doc['kode_ruangan_default'] ?? 'R1'))));
+                                $nama_r_j = trim((string)($j['nama_ruangan'] ?: ($doc['ruangan_default'] ?? 'Ruang 1')));
+                                $prefix_j = $kode_r_j . strtoupper(trim((string)($doc['kode_dokter'] ?? '')));
                             ?>
                             <div class="p-2" style="background:var(--surface-subtle); border-radius:var(--radius-sm); border:1px solid var(--border-color); font-size:12px; <?= $isCuti ? 'text-decoration:line-through; opacity:0.6;' : '' ?>">
                                 <strong><?= $j['hari'] ?>:</strong> <?= substr($j['jam_mulai'], 0, 5) ?> - <?= substr($j['jam_selesai'], 0, 5) ?> WIB 
                                 <span class="text-muted">(Kuota: <?= $j['kuota_per_hari'] ?>)</span>
+                                <div class="text-muted" style="font-size:11px; margin-top:2px;">
+                                    <i class="bx bx-door-open text-primary"></i> <?= e($nama_r_j) ?> &bull; Antrean: <strong><?= e($prefix_j) ?>-xxx</strong>
+                                </div>
                             </div>
                             <?php endforeach; ?>
                         <?php endif; ?>

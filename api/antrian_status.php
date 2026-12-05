@@ -30,6 +30,7 @@ try {
 
     foreach ($dokters as $doc) {
         $doc_id = (int)$doc['id_dokter'];
+        $ruang  = resolve_info_ruang_dokter($pdo, $doc_id, $today);
 
         // Antrean yang sedang dipanggil / diperiksa saat ini
         $stmt_current = $pdo->prepare("
@@ -66,14 +67,31 @@ try {
         $stmt_done->execute([$doc_id, $today]);
         $total_selesai = (int)$stmt_done->fetchColumn();
 
+        if ($current) {
+            $current['kode_antrian_display'] = format_kode_antrian($current['kode_antrian'] ?? null, (int)$current['nomor_antrian'], $ruang['prefix']);
+            $current['kode_ruangan'] = $current['kode_ruangan'] ?: $ruang['kode_ruangan'];
+            $current['nama_ruangan'] = $current['nama_ruangan'] ?: $ruang['nama_ruangan'];
+        }
+
+        foreach ($waiting_list as &$w) {
+            $w['kode_antrian_display'] = format_kode_antrian($w['kode_antrian'] ?? null, (int)$w['nomor_antrian'], $ruang['prefix']);
+            $w['kode_ruangan'] = $w['kode_ruangan'] ?: $ruang['kode_ruangan'];
+            $w['nama_ruangan'] = $w['nama_ruangan'] ?: $ruang['nama_ruangan'];
+        }
+        unset($w);
+
         $result[] = [
-            'id_dokter'     => $doc_id,
-            'nama_dokter'   => $doc['nama_lengkap'],
-            'spesialisasi'  => $doc['spesialisasi'],
-            'current'       => $current ?: null,
-            'waiting'       => $waiting_list,
-            'total_selesai' => $total_selesai,
-            'total_menunggu'=> count($waiting_list)
+            'id_dokter'      => $doc_id,
+            'nama_dokter'    => $doc['nama_lengkap'],
+            'spesialisasi'   => $doc['spesialisasi'],
+            'kode_dokter'    => $ruang['kode_dokter'],
+            'kode_ruangan'   => $ruang['kode_ruangan'],
+            'nama_ruangan'   => $ruang['nama_ruangan'],
+            'prefix_antrian' => $ruang['prefix'],
+            'current'        => $current ?: null,
+            'waiting'        => $waiting_list,
+            'total_selesai'  => $total_selesai,
+            'total_menunggu' => count($waiting_list)
         ];
     }
 

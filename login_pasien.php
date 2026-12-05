@@ -130,6 +130,10 @@ $flash = get_flash();
                             <span>👤 Ibu Rara Amelia (Reservasi Aktif)</span>
                             <span class="badge badge-purple" style="font-size:10px;">Masuk &rarr;</span>
                         </button>
+                        <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('dedi.mulyadi@example.com')" style="background:#FFFBEB; color:#B45309; border:1px solid #FDE68A; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
+                            <span>👤 Bpk. Dedi Mulyadi (Alergi &amp; Hipertensi)</span>
+                            <span class="badge badge-warning" style="font-size:10px;">Masuk &rarr;</span>
+                        </button>
                     </div>
                 </div>
 

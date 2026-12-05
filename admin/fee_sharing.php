@@ -11,7 +11,8 @@ require_once __DIR__ . '/../includes/layout_staff.php';
 
 require_role(['admin']);
 
-$periode = $_GET['periode'] ?? date('Y-m');
+$periode_raw = $_GET['periode'] ?? ($_POST['periode'] ?? date('Y-m'));
+$periode = preg_match('/^\d{4}-\d{2}$/', $periode_raw) ? $periode_raw : date('Y-m');
 
 // Handle Export CSV
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
@@ -19,72 +20,94 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
     header('Content-Disposition: attachment; filename=fee_sharing_dokter_' . $periode . '.csv');
 
     $output = fopen('php://output', 'w');
-    fputcsv($output, ['ID Dokter', 'Nama Dokter', 'Spesialisasi', 'Periode', 'Jumlah Pasien', 'Total Omset Tindakan', 'Persen Fee (%)', 'Nominal Fee Dokter']);
+    fputcsv($output, ['ID Dokter', 'Nama Dokter', 'Spesialisasi', 'Periode', 'Total Pasien Ditangani', 'Pasien Lunas', 'Pasien Belum Bayar', 'Total Omset Tindakan (Lunas)', 'Persen Fee (%)', 'Nominal Fee Dokter (Lunas)', 'Potensi Fee Pending']);
 
-    $stmt_csv = $pdo->prepare("
-        SELECT 
-            d.id_dokter, u.nama_lengkap, d.spesialisasi, d.persen_fee,
-            COUNT(DISTINCT rm.id_rekam) as jumlah_pasien,
-            COALESCE(SUM(rt.tarif_saat_itu), 0) as omset_tindakan
-        FROM dokter d
-        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
-        LEFT JOIN rekam_medis rm ON d.id_dokter = rm.id_dokter AND DATE_FORMAT(rm.tanggal_periksa, '%Y-%m') = ?
-        LEFT JOIN antrian a ON rm.id_antrian = a.id_antrian
-        LEFT JOIN tagihan t ON a.id_antrian = t.id_antrian AND t.status = 'lunas'
-        LEFT JOIN rekam_tindakan rt ON rm.id_rekam = rt.id_rekam
-        GROUP BY d.id_dokter
-        ORDER BY u.nama_lengkap ASC
-    ");
-    $stmt_csv->execute([$periode]);
-    while ($row = $stmt_csv->fetch()) {
-        $nominal = ($row['omset_tindakan'] * $row['persen_fee']) / 100;
+    $rekap_csv = get_fee_sharing_rekap($pdo, $periode);
+    foreach ($rekap_csv as $row) {
         fputcsv($output, [
             $row['id_dokter'],
             $row['nama_lengkap'],
             $row['spesialisasi'],
             $periode,
+            $row['total_ditangani'],
             $row['jumlah_pasien'],
+            $row['pasien_belum_lunas'],
             $row['omset_tindakan'],
             $row['persen_fee'],
-            $nominal
+            $row['nominal_fee'],
+            $row['nominal_fee_pending']
         ]);
     }
     fclose($output);
     exit;
 }
 
-// Handle POST: Simpan/Kunci Fee ke DB
+// Handle POST: Simpan/Kunci Fee atau Tanggapi Komplain Dokter
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf()) {
         set_flash('error', 'Token Keamanan Kadaluarsa', 'Silakan coba lagi.');
-        header('Location: ' . base_url('admin/fee_sharing.php?periode=' . $periode));
+        header('Location: ' . base_url('admin/fee_sharing.php?periode=' . urlencode($periode)));
         exit;
     }
 
-    $id_dokter = (int)($_POST['id_dokter'] ?? 0);
-    $jml_pasien = (int)($_POST['jumlah_pasien'] ?? 0);
-    $omset = (float)($_POST['omset'] ?? 0);
-    $persen = (float)($_POST['persen_fee'] ?? 0);
-    $nominal = ($omset * $persen) / 100;
+    $action = $_POST['action'] ?? 'kunci_fee';
 
     try {
-        $stmt_save = $pdo->prepare("
-            INSERT INTO fee_sharing (id_dokter, periode_bulan, jumlah_pasien, total_pendapatan_tindakan, persen_fee, nominal_fee)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                jumlah_pasien = VALUES(jumlah_pasien),
-                total_pendapatan_tindakan = VALUES(total_pendapatan_tindakan),
-                persen_fee = VALUES(persen_fee),
-                nominal_fee = VALUES(nominal_fee)
-        ");
-        $stmt_save->execute([$id_dokter, $periode, $jml_pasien, $omset, $persen, $nominal]);
-        catat_log($pdo, 'Kunci Fee Dokter', "Mengunci fee dokter #$id_dokter periode $periode (" . rupiah($nominal) . ")");
-        set_flash('success', 'Fee Berhasil Disimpan', 'Data fee sharing dokter untuk periode ini telah dikunci.');
+        if ($action === 'tanggapi_komplain') {
+            $id_komplain = (int)($_POST['id_komplain'] ?? 0);
+            $balasan = trim($_POST['balasan_admin'] ?? '');
+            if ($id_komplain <= 0 || $balasan === '') {
+                throw new Exception('Harap isi tanggapan admin terlebih dahulu.');
+            }
+            $stmt_rep = $pdo->prepare("
+                UPDATE fee_komplain
+                SET balasan_admin = ?, status = 'ditanggapi', updated_at = CURRENT_TIMESTAMP
+                WHERE id_komplain = ?
+            ");
+            $stmt_rep->execute([$balasan, $id_komplain]);
+            catat_log($pdo, 'Tanggapi Komplain Fee', "Menanggapi komplain fee #$id_komplain periode $periode");
+            set_flash('success', 'Tanggapan Tersimpan', 'Tanggapan admin untuk catatan selisih dokter telah dikirim.');
+        } else {
+            $id_dokter = (int)($_POST['id_dokter'] ?? 0);
+            if ($id_dokter <= 0) {
+                throw new Exception('Dokter tidak valid.');
+            }
+
+            // Hitung langsung di server berdasarkan data lunas agar sinkron 100%
+            $detail = get_fee_sharing_detail_pasien($pdo, $id_dokter, $periode);
+            $sum = $detail['summary'];
+            $persen = (float)($detail['dokter']['persen_fee'] ?? 0);
+            $jml_pasien = (int)$sum['pasien_lunas'];
+            $omset = (float)$sum['omset_lunas'];
+            $nominal = (float)$sum['nominal_fee_lunas'];
+
+            $stmt_chk = $pdo->prepare("SELECT id_fee FROM fee_sharing WHERE id_dokter = ? AND periode_bulan = ? ORDER BY id_fee DESC LIMIT 1");
+            $stmt_chk->execute([$id_dokter, $periode]);
+            $existing_id = $stmt_chk->fetchColumn();
+
+            if ($existing_id) {
+                $stmt_upd = $pdo->prepare("
+                    UPDATE fee_sharing
+                    SET jumlah_pasien = ?, total_pendapatan_tindakan = ?, persen_fee = ?, nominal_fee = ?, created_at = CURRENT_TIMESTAMP
+                    WHERE id_fee = ?
+                ");
+                $stmt_upd->execute([$jml_pasien, $omset, $persen, $nominal, $existing_id]);
+            } else {
+                $stmt_ins = $pdo->prepare("
+                    INSERT INTO fee_sharing (id_dokter, periode_bulan, jumlah_pasien, total_pendapatan_tindakan, persen_fee, nominal_fee)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                ");
+                $stmt_ins->execute([$id_dokter, $periode, $jml_pasien, $omset, $persen, $nominal]);
+            }
+
+            catat_log($pdo, 'Kunci Fee Dokter', "Mengunci fee dokter #$id_dokter periode $periode (" . rupiah($nominal) . ")");
+            set_flash('success', 'Fee Berhasil Disimpan', 'Data fee sharing dokter untuk periode ini telah dikunci sesuai tagihan lunas.');
+        }
     } catch (Exception $e) {
-        set_flash('error', 'Gagal Menyimpan Fee', $e->getMessage());
+        set_flash('error', 'Gagal Memproses Data', $e->getMessage());
     }
 
-    header('Location: ' . base_url('admin/fee_sharing.php?periode=' . $periode));
+    header('Location: ' . base_url('admin/fee_sharing.php?periode=' . urlencode($periode)));
     exit;
 }
 
@@ -94,33 +117,32 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
     // Profil klinik untuk kop surat
     $klinik = $pdo->query("SELECT * FROM pengaturan_klinik LIMIT 1")->fetch() ?: [];
 
-    // Ambil data omset & fee dokter untuk bulan terpilih
-    $stmt = $pdo->prepare("
-        SELECT 
-            d.id_dokter, u.nama_lengkap, d.spesialisasi, d.persen_fee, d.no_str,
-            COUNT(DISTINCT rm.id_rekam) as jumlah_pasien,
-            COALESCE(SUM(rt.tarif_saat_itu), 0) as omset_tindakan,
-            fs.id_fee, fs.nominal_fee as nominal_tersimpan
-        FROM dokter d
+    // Ambil data rekap + rincian pasien menggunakan helper konsisten
+    $rekap_fee = get_fee_sharing_rekap($pdo, $periode);
+
+    // Ambil daftar komplain fee dokter
+    $stmt_komp = $pdo->prepare("
+        SELECT k.*, u.nama_lengkap AS nama_dokter, rm.tanggal_periksa, p.nama_pasien
+        FROM fee_komplain k
+        JOIN dokter d ON k.id_dokter = d.id_dokter
         JOIN pengguna u ON d.id_pengguna = u.id_pengguna
-        LEFT JOIN rekam_medis rm ON d.id_dokter = rm.id_dokter AND DATE_FORMAT(rm.tanggal_periksa, '%Y-%m') = ?
-        LEFT JOIN antrian a ON rm.id_antrian = a.id_antrian
-        LEFT JOIN tagihan t ON a.id_antrian = t.id_antrian AND t.status = 'lunas'
-        LEFT JOIN rekam_tindakan rt ON rm.id_rekam = rt.id_rekam
-        LEFT JOIN fee_sharing fs ON d.id_dokter = fs.id_dokter AND fs.periode_bulan = ?
-        GROUP BY d.id_dokter
-        ORDER BY u.nama_lengkap ASC
+        LEFT JOIN rekam_medis rm ON k.id_rekam = rm.id_rekam
+        LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
+        WHERE k.periode_bulan = ? OR k.status = 'menunggu'
+        ORDER BY FIELD(k.status, 'menunggu', 'ditanggapi') ASC, k.id_komplain DESC
     ");
-    $stmt->execute([$periode, $periode]);
-    $rekap_fee = $stmt->fetchAll();
+    $stmt_komp->execute([$periode]);
+    $komplains = $stmt_komp->fetchAll();
 
     $grand_omset = 0;
     $grand_fee = 0;
     $grand_pasien = 0;
+    $grand_ditangani = 0;
     foreach ($rekap_fee as $r) {
         $grand_omset += $r['omset_tindakan'];
-        $grand_fee += ($r['omset_tindakan'] * $r['persen_fee']) / 100;
+        $grand_fee += $r['nominal_fee'];
         $grand_pasien += (int)$r['jumlah_pasien'];
+        $grand_ditangani += (int)$r['total_ditangani'];
     }
     ?>
 
@@ -398,11 +420,11 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                         <tr>
                             <th>Dokter Gigi</th>
                             <th>Spesialisasi & STR</th>
-                            <th class="text-center">Jumlah Pasien</th>
+                            <th class="text-center">Pasien (Lunas / Total)</th>
                             <th class="text-end">Omset Tindakan</th>
                             <th class="text-center">Bagi Hasil (%)</th>
                             <th class="text-end">Nominal Fee Dokter</th>
-                            <th class="text-center" style="width:160px;">Aksi</th>
+                            <th class="text-center" style="width:240px;">Aksi</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -412,40 +434,58 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                             </tr>
                         <?php else: ?>
                             <?php foreach ($rekap_fee as $rf): 
-                                $nominal_hitung = ($rf['omset_tindakan'] * $rf['persen_fee']) / 100;
+                                $nominal_hitung = (float)$rf['nominal_fee'];
                                 $sudah_kunci = !empty($rf['id_fee']);
+                                $selisih_kunci = $sudah_kunci && abs((float)$rf['nominal_tersimpan'] - $nominal_hitung) >= 1;
                             ?>
                                 <tr>
                                     <td>
-                                        <strong>Dr. <?= e($rf['nama_lengkap']) ?></strong>
+                                        <strong><?= e($rf['nama_lengkap']) ?></strong>
                                     </td>
                                     <td>
                                         <div><?= e($rf['spesialisasi']) ?></div>
                                         <div class="text-muted" style="font-size:11px;">STR: <?= e($rf['no_str'] ?: '-') ?></div>
                                     </td>
                                     <td class="text-center font-bold">
-                                        <span class="badge badge-secondary"><?= (int)$rf['jumlah_pasien'] ?> Pasien</span>
+                                        <span class="badge badge-success"><?= (int)$rf['jumlah_pasien'] ?> Lunas</span>
+                                        <span class="badge badge-secondary"><?= (int)$rf['total_ditangani'] ?> Ditangani</span>
+                                        <?php if ((int)$rf['pasien_belum_lunas'] > 0): ?>
+                                            <div style="font-size:10.5px; color:#B45309; margin-top:2px;">
+                                                <?= (int)$rf['pasien_belum_lunas'] ?> blm bayar
+                                            </div>
+                                        <?php endif; ?>
                                     </td>
-                                    <td class="text-end font-bold"><?= rupiah($rf['omset_tindakan']) ?></td>
+                                    <td class="text-end font-bold">
+                                        <?= rupiah($rf['omset_tindakan']) ?>
+                                        <?php if ((float)$rf['omset_pending'] > 0): ?>
+                                            <div style="font-size:10.5px; color:var(--text-muted); font-weight:normal;">
+                                                + <?= rupiah($rf['omset_pending']) ?> pending
+                                            </div>
+                                        <?php endif; ?>
+                                    </td>
                                     <td class="text-center">
                                         <span class="badge badge-mint"><?= number_format($rf['persen_fee'], 1) ?> %</span>
                                     </td>
                                     <td class="text-end font-bold" style="font-size:var(--text-base); color:var(--primary-teal);">
                                         <?= rupiah($nominal_hitung) ?>
                                         <?php if ($sudah_kunci): ?>
-                                            <div style="font-size:10px; color:var(--success); font-weight:normal;"><i class="bx bx-check-double"></i> Terkunci</div>
+                                            <div style="font-size:10px; color:<?= $selisih_kunci ? '#B45309' : 'var(--success)' ?>; font-weight:normal;">
+                                                <i class="bx bx-check-double"></i> Terkunci: <?= rupiah($rf['nominal_tersimpan']) ?>
+                                            </div>
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-center">
-                                        <div class="d-flex justify-content-center gap-1">
+                                        <div class="d-flex justify-content-center gap-1 flex-wrap">
+                                            <button type="button" class="btn btn-ghost btn-sm text-info" onclick='bukaModalRincian(<?= (int)$rf["id_dokter"] ?>)' title="Lihat Rincian Pasien">
+                                                <i class="bx bx-list-ul" style="font-size:18px;"></i> Rincian
+                                            </button>
                                             <form method="POST" class="d-inline">
                                                 <?= csrf_field() ?>
+                                                <input type="hidden" name="action" value="kunci_fee">
+                                                <input type="hidden" name="periode" value="<?= e($periode) ?>">
                                                 <input type="hidden" name="id_dokter" value="<?= $rf['id_dokter'] ?>">
-                                                <input type="hidden" name="jumlah_pasien" value="<?= $rf['jumlah_pasien'] ?>">
-                                                <input type="hidden" name="omset" value="<?= $rf['omset_tindakan'] ?>">
-                                                <input type="hidden" name="persen_fee" value="<?= $rf['persen_fee'] ?>">
-                                                <button type="submit" class="btn btn-ghost btn-sm text-primary" title="Kunci / Simpan ke Buku Kas">
-                                                    <i class="bx bx-lock-alt" style="font-size:18px;"></i> Kunci
+                                                <button type="submit" class="btn btn-ghost btn-sm text-primary" title="Kunci / Perbarui ke Buku Kas">
+                                                    <i class="bx bx-lock-alt" style="font-size:18px;"></i> <?= $sudah_kunci ? 'Update' : 'Kunci' ?>
                                                 </button>
                                             </form>
                                             <button type="button" class="btn btn-ghost btn-sm text-warning" onclick='bukaModalSlip(<?= json_encode($rf) ?>, <?= $nominal_hitung ?>, "<?= $periode ?>")' title="Lihat & Cetak Slip">
@@ -459,6 +499,58 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <!-- Panel Catatan Selisih / Komplain dari Dokter -->
+        <div class="card p-4 mb-4" style="background:var(--surface);">
+            <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+                <div>
+                    <h3 style="font-family:var(--font-heading); font-size:var(--text-lg); margin:0;">
+                        <i class="bx bx-message-square-error text-warning"></i> Komplain / Catatan Selisih Fee Dokter
+                    </h3>
+                    <div class="text-muted" style="font-size:12px;">Laporan transparansi dari portal dokter jika ada pasien yang belum sesuai.</div>
+                </div>
+                <span class="badge badge-secondary"><?= count($komplains) ?> Catatan</span>
+            </div>
+
+            <?php if (empty($komplains)): ?>
+                <p class="text-muted mb-0" style="font-size:13px;">Tidak ada laporan selisih fee dari dokter pada periode ini.</p>
+            <?php else: ?>
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                    <?php foreach ($komplains as $k): ?>
+                        <div class="p-3 rounded" style="border:1px solid var(--border-color); background:var(--surface-subtle);">
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+                                <div>
+                                    <strong><?= e($k['nama_dokter']) ?></strong>
+                                    <span class="badge badge-secondary" style="font-size:11px;">Periode <?= e($k['periode_bulan']) ?></span>
+                                    <?php if (!empty($k['nama_pasien'])): ?>
+                                        <span class="badge badge-info" style="font-size:11px;">Pasien: <?= e($k['nama_pasien']) ?> (<?= tanggal_indo($k['tanggal_periksa']) ?>)</span>
+                                    <?php endif; ?>
+                                </div>
+                                <span class="badge <?= $k['status'] === 'ditanggapi' ? 'badge-success' : 'badge-warning' ?>">
+                                    <?= $k['status'] === 'ditanggapi' ? 'Sudah Ditanggapi' : 'Perlu Ditinjau' ?>
+                                </span>
+                            </div>
+                            <div style="font-size:13.5px; margin:6px 0;"><?= nl2br(e($k['pesan'])) ?></div>
+                            <?php if (!empty($k['balasan_admin'])): ?>
+                                <div class="p-2 rounded mb-2" style="background:rgba(43,181,160,0.08); border-left:3px solid var(--primary-teal); font-size:12.5px;">
+                                    <strong>Balasan Admin:</strong> <?= nl2br(e($k['balasan_admin'])) ?>
+                                </div>
+                            <?php endif; ?>
+                            <form method="POST" class="d-flex gap-2 align-items-center mt-2 flex-wrap">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="action" value="tanggapi_komplain">
+                                <input type="hidden" name="periode" value="<?= e($periode) ?>">
+                                <input type="hidden" name="id_komplain" value="<?= (int)$k['id_komplain'] ?>">
+                                <input type="text" name="balasan_admin" class="form-control form-control-sm" style="flex:1; min-width:220px;" placeholder="Tulis tanggapan/penjelasan admin..." value="<?= e($k['balasan_admin'] ?? '') ?>" required>
+                                <button type="submit" class="btn btn-primary btn-sm">
+                                    <i class="bx bx-send"></i> <?= $k['status'] === 'ditanggapi' ? 'Perbarui Tanggapan' : 'Kirim Tanggapan' ?>
+                                </button>
+                            </form>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -731,9 +823,104 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
         </div>
     </div>
 
+    <!-- ================================================================= -->
+    <!-- 4. MODAL RINCIAN PASIEN PER DOKTER (TRANSPARANSI AUDIT)          -->
+    <!-- ================================================================= -->
+    <div id="modal-rincian-pasien" class="modal-backdrop no-print" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
+        <div class="card p-4" style="max-width:960px; width:95%; max-height:88vh; overflow-y:auto; background:var(--surface); border-radius:12px;">
+            <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+                <div>
+                    <h4 style="margin:0; font-family:var(--font-heading); color:var(--primary-teal);" id="rincian-modal-title">Rincian Pasien Dokter</h4>
+                    <div class="text-muted" style="font-size:12px;" id="rincian-modal-subtitle"></div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="tutupModalRincian()">&times;</button>
+            </div>
+            <div id="rincian-modal-body"></div>
+            <div class="d-flex justify-content-end mt-3">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="tutupModalRincian()">Tutup</button>
+            </div>
+        </div>
+    </div>
+
     <!-- SCRIPT CETAK KONTROL DEDIKASI -->
     <script>
+    const REKAP_FEE_DATA = <?= json_encode($rekap_fee) ?>;
     let activeDoctorData = null;
+
+    function escHtml(str) {
+        return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+
+    function bukaModalRincian(idDokter) {
+        const doc = REKAP_FEE_DATA.find(d => Number(d.id_dokter) === Number(idDokter));
+        if (!doc) return;
+
+        document.getElementById('rincian-modal-title').innerText = 'Rincian Pasien — ' + doc.nama_lengkap;
+        document.getElementById('rincian-modal-subtitle').innerText =
+            `Periode <?= e($periode) ?> • ${doc.jumlah_pasien} Lunas dari ${doc.total_ditangani} Pasien Ditangani • Fee ${doc.persen_fee}%`;
+
+        const items = doc.detail_pasien || [];
+        let html = '';
+        if (!items.length) {
+            html = '<div class="text-center py-4 text-muted">Belum ada pasien ditangani pada periode ini.</div>';
+        } else {
+            html = `
+                <div class="table-responsive">
+                    <table class="table table-sm mb-0" style="font-size:13px;">
+                        <thead>
+                            <tr>
+                                <th>Tanggal</th>
+                                <th>Pasien</th>
+                                <th>Tindakan</th>
+                                <th class="text-center">Status Tagihan</th>
+                                <th class="text-end">Omset</th>
+                                <th class="text-end">Fee (${doc.persen_fee}%)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+            `;
+            items.forEach(it => {
+                const tindakanList = (it.tindakan_list || []).length
+                    ? it.tindakan_list.map(t => `${escHtml(t.nama_layanan)}${t.nomor_gigi ? ' (#' + escHtml(t.nomor_gigi) + ')' : ''} &times;${t.jumlah}`).join('<br>')
+                    : '<span class="text-muted">Konsultasi saja (Tanpa tindakan)</span>';
+                const statusBadge = it.is_lunas
+                    ? `<span class="badge badge-success">Lunas</span>${it.no_kuitansi ? '<div style="font-size:10px;" class="text-muted">' + escHtml(it.no_kuitansi) + '</div>' : ''}`
+                    : (it.status_tagihan === 'belum_bayar'
+                        ? '<span class="badge badge-warning">Belum Bayar</span>'
+                        : '<span class="badge badge-secondary">Tanpa Tagihan</span>');
+                const feeColor = it.masuk_fee ? 'var(--primary-teal)' : (it.nominal_fee > 0 && !it.is_lunas ? 'var(--accent-orange)' : 'var(--text-muted)');
+                html += `
+                    <tr>
+                        <td>${escHtml(it.tanggal_periksa)}</td>
+                        <td><strong>${escHtml(it.nama_pasien)}</strong><div style="font-size:11px;" class="text-muted">${escHtml(it.no_rm || '-')}</div></td>
+                        <td>${tindakanList}</td>
+                        <td class="text-center">${statusBadge}</td>
+                        <td class="text-end">Rp ${Math.round(it.omset_tindakan).toLocaleString('id-ID')}</td>
+                        <td class="text-end"><strong style="color:${feeColor};">Rp ${Math.round(it.nominal_fee).toLocaleString('id-ID')}</strong></td>
+                    </tr>
+                `;
+            });
+            html += `
+                        </tbody>
+                        <tfoot>
+                            <tr style="font-weight:800; background:var(--surface-subtle);">
+                                <td colspan="4" class="text-end">TOTAL LUNAS (MASUK FEE):</td>
+                                <td class="text-end">Rp ${Math.round(doc.omset_tindakan).toLocaleString('id-ID')}</td>
+                                <td class="text-end text-primary">Rp ${Math.round(doc.nominal_fee).toLocaleString('id-ID')}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            `;
+        }
+
+        document.getElementById('rincian-modal-body').innerHTML = html;
+        document.getElementById('modal-rincian-pasien').style.display = 'flex';
+    }
+
+    function tutupModalRincian() {
+        document.getElementById('modal-rincian-pasien').style.display = 'none';
+    }
 
     function cetakRekapLaporan() {
         document.getElementById('print-rekap-area').style.display = 'block';

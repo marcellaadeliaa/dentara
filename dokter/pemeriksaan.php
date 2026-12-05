@@ -12,32 +12,33 @@ require_once __DIR__ . '/../includes/layout_staff.php';
 require_role(['dokter', 'admin']);
 
 $user = current_user();
-$id_dokter = (int)($user['id_dokter'] ?? 1);
+$is_admin = (($user['role'] ?? '') === 'admin');
+$id_dokter = $is_admin ? 0 : (int)($user['id_dokter'] ?? 0);
 $id_antrian = (int)($_GET['id_antrian'] ?? 0);
 
 if (!$id_antrian) {
-    // Jika tidak ada ID antrian di URL, otomatis arahkan ke antrean aktif pertama hari ini
-    $stmt_def = $pdo->prepare("
-        SELECT id_antrian FROM antrian 
-        WHERE (id_dokter = ? OR ? = 1) AND tanggal = CURRENT_DATE() 
-          AND status IN ('diperiksa', 'dipanggil', 'menunggu', 'ditunda')
-        ORDER BY FIELD(status, 'diperiksa', 'dipanggil', 'menunggu', 'ditunda') ASC,
-                 prioritas DESC, nomor_antrian ASC 
-        LIMIT 1
-    ");
-    $stmt_def->execute([$id_dokter, $id_dokter]);
-    $def_antrian = $stmt_def->fetchColumn();
-
-    if (!$def_antrian) {
-        $stmt_any = $pdo->query("
+    // Jika tidak ada ID antrian di URL, arahkan ke antrean aktif pertama milik dokter hari ini
+    if ($is_admin) {
+        $stmt_def = $pdo->query("
             SELECT id_antrian FROM antrian 
             WHERE tanggal = CURRENT_DATE() 
               AND status IN ('diperiksa', 'dipanggil', 'menunggu', 'ditunda')
             ORDER BY FIELD(status, 'diperiksa', 'dipanggil', 'menunggu', 'ditunda') ASC,
-                     nomor_antrian ASC 
+                     prioritas DESC, nomor_antrian ASC 
             LIMIT 1
         ");
-        $def_antrian = $stmt_any->fetchColumn();
+        $def_antrian = $stmt_def->fetchColumn();
+    } else {
+        $stmt_def = $pdo->prepare("
+            SELECT id_antrian FROM antrian 
+            WHERE id_dokter = ? AND tanggal = CURRENT_DATE() 
+              AND status IN ('diperiksa', 'dipanggil', 'menunggu', 'ditunda')
+            ORDER BY FIELD(status, 'diperiksa', 'dipanggil', 'menunggu', 'ditunda') ASC,
+                     prioritas DESC, nomor_antrian ASC 
+            LIMIT 1
+        ");
+        $stmt_def->execute([$id_dokter]);
+        $def_antrian = $stmt_def->fetchColumn();
     }
 
     if ($def_antrian) {
@@ -69,6 +70,13 @@ if (!$antrian) {
     exit;
 }
 
+if (!$is_admin && $id_dokter > 0 && (int)$antrian['id_dokter'] !== $id_dokter) {
+    set_flash('error', 'Akses Ditolak', 'Antrean tersebut terdaftar untuk dokter lain.');
+    header('Location: ' . base_url('dokter/panel_antrian.php'));
+    exit;
+}
+
+$id_dokter_rekam = $is_admin ? (int)$antrian['id_dokter'] : ($id_dokter ?: (int)$antrian['id_dokter']);
 $id_pasien = (int)$antrian['id_pasien'];
 
 // Ambil riwayat odontogram terakhir pasien ini
@@ -82,6 +90,10 @@ foreach ($stmt_odonto->fetchAll() as $row) {
 // Ambil master layanan untuk tindakan
 $stmt_lay = $pdo->query("SELECT id_layanan, nama_layanan, kategori, tarif_awal FROM layanan WHERE status = 'aktif' ORDER BY kategori ASC, nama_layanan ASC");
 $master_layanan = $stmt_lay->fetchAll();
+
+// Ambil master obat untuk dropdown resep dokter (tampilkan semua dengan stok terkini)
+$stmt_obat = $pdo->query("SELECT id_obat, nama_obat, kategori, satuan, harga_jual, stok FROM obat ORDER BY (stok > 0) DESC, nama_obat ASC");
+$master_obat = $stmt_obat->fetchAll();
 
 // Ambil pengaturan biaya konsultasi & admin klinik
 $stmt_k = $pdo->query("SELECT biaya_konsultasi, biaya_admin FROM pengaturan_klinik LIMIT 1");
@@ -111,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             INSERT INTO rekam_medis (id_antrian, id_pasien, id_dokter, tanggal_periksa, subjektif, objektif, asesmen, plan, catatan_khusus)
             VALUES (?, ?, ?, CURRENT_DATE(), ?, ?, ?, ?, ?)
         ");
-        $stmt_rm->execute([$id_antrian, $id_pasien, $id_dokter, $subjektif, $objektif, $asesmen, $plan, $catatan]);
+        $stmt_rm->execute([$id_antrian, $id_pasien, $id_dokter_rekam, $subjektif, $objektif, $asesmen, $plan, $catatan]);
         $id_rekam = (int)$pdo->lastInsertId();
 
         // 2. Simpan Diagnosis ICD-10
@@ -183,72 +195,141 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        // 5. Simpan E-Prescription (Resep Obat)
-        $resep_obats  = $_POST['resep_obat_id'] ?? [];
-        $resep_qtys   = $_POST['resep_qty'] ?? [];
-        $resep_dosis  = $_POST['resep_dosis'] ?? [];
-        $resep_signas = $_POST['resep_signa'] ?? [];
+        // 5. Simpan E-Prescription (Resep Obat) dengan Validasi Stok Ketat
+        $resep_obats   = $_POST['resep_obat_id'] ?? [];
+        $resep_qtys    = $_POST['resep_qty'] ?? [];
+        $resep_dosis   = $_POST['resep_dosis'] ?? [];
+        $resep_signas  = $_POST['resep_signa'] ?? [];
+        $resep_haris   = $_POST['resep_lama_hari'] ?? [];
+        $resep_catatans = $_POST['resep_catatan'] ?? [];
 
         $total_biaya_obat = 0;
         $items_obat = [];
+        $rx_rows = [];
+        $obat_totals = [];
 
-        if (!empty($resep_obats) && !empty(array_filter($resep_obats))) {
+        for ($j = 0; $j < count($resep_obats); $j++) {
+            $id_ob = (int)$resep_obats[$j];
+            if (!$id_ob) continue;
+
+            $q_rx     = max(1, (int)($resep_qtys[$j] ?? 1));
+            $dosis    = trim($resep_dosis[$j] ?? '');
+            $signa    = trim($resep_signas[$j] ?? '');
+            $lama_raw = trim((string)($resep_haris[$j] ?? ''));
+            $lama     = ($lama_raw !== '' && (int)$lama_raw > 0) ? (int)$lama_raw : null;
+            $cat_obat = trim($resep_catatans[$j] ?? '');
+
+            $rx_rows[] = [
+                'id_obat'   => $id_ob,
+                'jumlah'    => $q_rx,
+                'dosis'     => $dosis,
+                'signa'     => $signa,
+                'lama_hari' => $lama,
+                'catatan'   => $cat_obat !== '' ? $cat_obat : null
+            ];
+            $obat_totals[$id_ob] = ($obat_totals[$id_ob] ?? 0) + $q_rx;
+        }
+
+        if (!empty($rx_rows)) {
+            $obat_cache = [];
+            $stmt_ob_lock = $pdo->prepare("SELECT id_obat, nama_obat, satuan, harga_jual, stok FROM obat WHERE id_obat = ? FOR UPDATE");
+            foreach ($obat_totals as $id_ob => $total_req) {
+                $stmt_ob_lock->execute([$id_ob]);
+                $ob_info = $stmt_ob_lock->fetch();
+                if (!$ob_info) {
+                    throw new Exception("Data obat #$id_ob tidak ditemukan.");
+                }
+                if ($total_req > (int)$ob_info['stok']) {
+                    throw new Exception("Stok {$ob_info['nama_obat']} tidak mencukupi (tersedia {$ob_info['stok']} {$ob_info['satuan']}, diminta {$total_req} {$ob_info['satuan']}). Gunakan sisa stok yang tersedia dan tuliskan catatan untuk membeli sisanya di apotek lain.");
+                }
+                $obat_cache[$id_ob] = $ob_info;
+            }
+
             $stmt_rx = $pdo->prepare("INSERT INTO resep (id_rekam, status) VALUES (?, 'antrean')");
             $stmt_rx->execute([$id_rekam]);
             $id_resep = (int)$pdo->lastInsertId();
 
             $stmt_rxd = $pdo->prepare("
-                INSERT INTO resep_detail (id_resep, id_obat, jumlah, dosis, aturan_pakai)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO resep_detail (id_resep, id_obat, jumlah, dosis, aturan_pakai, lama_hari, catatan)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             ");
 
-            for ($j = 0; $j < count($resep_obats); $j++) {
-                $id_ob = (int)$resep_obats[$j];
-                if (!$id_ob) continue;
+            foreach ($rx_rows as $rx) {
+                $stmt_rxd->execute([
+                    $id_resep,
+                    $rx['id_obat'],
+                    $rx['jumlah'],
+                    $rx['dosis'],
+                    $rx['signa'],
+                    $rx['lama_hari'],
+                    $rx['catatan']
+                ]);
 
-                $q_rx   = max(1, (int)($resep_qtys[$j] ?? 1));
-                $dosis  = trim($resep_dosis[$j] ?? '');
-                $signa  = trim($resep_signas[$j] ?? '');
-
-                $stmt_rxd->execute([$id_resep, $id_ob, $q_rx, $dosis, $signa]);
-
-                // Hitung estimasi biaya obat untuk kasir
-                $stmt_ob_info = $pdo->prepare("SELECT nama_obat, harga_jual FROM obat WHERE id_obat = ?");
-                $stmt_ob_info->execute([$id_ob]);
-                $ob_info = $stmt_ob_info->fetch();
-
-                if ($ob_info) {
-                    $harga_ob = (float)$ob_info['harga_jual'];
-                    $sub_ob = $q_rx * $harga_ob;
-                    $total_biaya_obat += $sub_ob;
-                    $items_obat[] = [
-                        'deskripsi' => $ob_info['nama_obat'],
-                        'qty'       => $q_rx,
-                        'harga'     => $harga_ob,
-                        'subtotal'  => $sub_ob
-                    ];
-                }
+                $ob_info  = $obat_cache[$rx['id_obat']];
+                $harga_ob = (float)$ob_info['harga_jual'];
+                $sub_ob   = $rx['jumlah'] * $harga_ob;
+                $total_biaya_obat += $sub_ob;
+                $items_obat[] = [
+                    'deskripsi' => $ob_info['nama_obat'] . " ({$rx['jumlah']} {$ob_info['satuan']})",
+                    'qty'       => $rx['jumlah'],
+                    'harga'     => $harga_ob,
+                    'subtotal'  => $sub_ob
+                ];
             }
         }
 
-        // 6. Simpan Treatment Plan (Rencana Kontrol)
-        $rencana_kontrol = trim($_POST['treatment_plan_rencana'] ?? '');
-        $tgl_kontrol     = trim($_POST['treatment_plan_tanggal'] ?? '');
+        // 6. Simpan Treatment Plan (Rencana Kontrol - Opsional, bisa anjuran saja atau langsung booking)
+        $rencana_kontrol   = trim($_POST['treatment_plan_rencana'] ?? '');
+        $tgl_kontrol       = trim($_POST['treatment_plan_tanggal'] ?? '');
+        $jam_kontrol       = trim($_POST['treatment_plan_jam'] ?? '09:00:00');
+        $auto_book_kontrol = !empty($_POST['treatment_plan_auto_book']);
+        $auto_booking_info = null;
 
-        if (!empty($rencana_kontrol)) {
+        if ($auto_book_kontrol && empty($tgl_kontrol)) {
+            throw new Exception('Pilih Tanggal Konsultasi Selanjutnya jika mencentang opsi "Langsung Buatkan Booking Jadwal".');
+        }
+
+        if (!empty($rencana_kontrol) || !empty($tgl_kontrol)) {
+            $rencana_final = $rencana_kontrol !== '' ? $rencana_kontrol : 'Kontrol lanjutan';
             $stmt_tp = $pdo->prepare("
                 INSERT INTO treatment_plan (id_pasien, id_rekam, id_dokter, rencana, tanggal_kontrol_berikut, status)
                 VALUES (?, ?, ?, ?, ?, 'direncanakan')
             ");
-            $stmt_tp->execute([$id_pasien, $id_rekam, $id_dokter, $rencana_kontrol, $tgl_kontrol ?: null]);
+            $stmt_tp->execute([$id_pasien, $id_rekam, $id_dokter_rekam, $rencana_final, $tgl_kontrol ?: null]);
+            $id_plan_new = (int)$pdo->lastInsertId();
 
-            // Jika ada tanggal kontrol, kirim notifikasi otomatis ke pasien
-            if (!empty($tgl_kontrol)) {
+            if ($auto_book_kontrol && !empty($tgl_kontrol)) {
+                $auto_booking_info = buat_reservasi_pasien($pdo, [
+                    'id_dokter'          => $id_dokter_rekam,
+                    'id_pasien'          => $id_pasien,
+                    'id_layanan'         => null,
+                    'tanggal'            => $tgl_kontrol,
+                    'jam'                => $jam_kontrol ?: '09:00:00',
+                    'keluhan'            => 'Kontrol lanjutan: ' . $rencana_final,
+                    'sumber'             => 'online',
+                    'id_plan'            => $id_plan_new,
+                    'skip_default_notif' => true,
+                ]);
+
+                kirim_notifikasi_pasien(
+                    $pdo,
+                    $id_pasien,
+                    'Jadwal Kontrol Lanjutan Sudah Dibooking!',
+                    "Dokter Anda telah menjadwalkan kontrol lanjutan pada " . tanggal_indo($tgl_kontrol, true) . " pukul " . substr($jam_kontrol ?: '09:00:00', 0, 5) . " WIB dengan Kode Booking: {$auto_booking_info['kode_booking']}. Rencana: {$rencana_final}."
+                );
+            } elseif (!empty($tgl_kontrol)) {
                 kirim_notifikasi_pasien(
                     $pdo,
                     $id_pasien,
                     'Pengingat Kontrol Perawatan',
-                    "Dokter Anda telah merencanakan kontrol lanjutan pada tanggal " . tanggal_indo($tgl_kontrol, true) . ". Rencana: {$rencana_kontrol}."
+                    "Dokter Anda telah merencanakan kontrol lanjutan pada tanggal " . tanggal_indo($tgl_kontrol, true) . ". Rencana: {$rencana_final}. Anda dapat langsung melakukan booking melalui Portal Pasien."
+                );
+            } else {
+                kirim_notifikasi_pasien(
+                    $pdo,
+                    $id_pasien,
+                    'Rencana Kontrol Perawatan',
+                    "Dokter Anda mencatat rencana kontrol lanjutan: {$rencana_final}. Silakan pilih tanggal dan booking melalui Portal Pasien saat siap."
                 );
             }
         }
@@ -259,6 +340,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $stmt_upd_res = $pdo->prepare("UPDATE reservasi SET status = 'selesai' WHERE id_reservasi = ?");
         $stmt_upd_res->execute([(int)$antrian['id_reservasi']]);
+
+        $stmt_upd_tp_done = $pdo->prepare("UPDATE treatment_plan SET status = 'selesai' WHERE id_reservasi = ?");
+        $stmt_upd_tp_done->execute([(int)$antrian['id_reservasi']]);
 
         // 8. Berikan Poin Gamifikasi ke Pasien (+50 Poin, +1 Kunjungan)
         $stmt_gp = $pdo->prepare("
@@ -302,7 +386,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         catat_log($pdo, 'EMR_SELESAI', "Menyelesaikan pemeriksaan pasien #{$id_pasien} ({$antrian['nama_pasien']}), EMR #{$id_rekam}, Tagihan #{$id_tagihan}");
 
-        set_flash('success', 'Pemeriksaan Selesai!', "Rekam medis pasien {$antrian['nama_pasien']} berhasil disimpan dan tagihan telah diteruskan ke kasir.");
+        $pesan_sukses = "Rekam medis pasien {$antrian['nama_pasien']} berhasil disimpan dan tagihan telah diteruskan ke kasir.";
+        if ($auto_booking_info) {
+            $pesan_sukses .= " Jadwal kontrol berikutnya otomatis dibooking (Kode: {$auto_booking_info['kode_booking']}).";
+        }
+        set_flash('success', 'Pemeriksaan Selesai!', $pesan_sukses);
         header('Location: ' . base_url('dokter/panel_antrian.php'));
         exit;
 
@@ -314,7 +402,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], function() use ($antrian, $existing_odonto, $master_layanan, $klinik_cfg) {
+render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], function() use ($antrian, $existing_odonto, $master_layanan, $master_obat, $klinik_cfg, $id_dokter_rekam) {
     global $pdo;
     $klinik_cfg = $klinik_cfg ?? ['biaya_konsultasi' => 50000, 'biaya_admin' => 15000];
 ?>
@@ -355,7 +443,12 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
 
             <div class="text-right d-flex flex-column align-items-end gap-1">
                 <div class="d-flex align-items-center gap-2">
-                    <span class="badge badge-purple" style="font-size:13px;">Antrean: A-<?= sprintf('%03d', $antrian['nomor_antrian']) ?></span>
+                    <?php
+                        $ruang_emr_info = resolve_info_ruang_dokter($pdo, (int)$antrian['id_dokter'], $antrian['tanggal']);
+                        $kode_emr_tampil = format_kode_antrian($antrian['kode_antrian'] ?? null, (int)$antrian['nomor_antrian'], $ruang_emr_info['prefix']);
+                        $ruang_emr_tampil = $antrian['nama_ruangan'] ?: $ruang_emr_info['nama_ruangan'];
+                    ?>
+                    <span class="badge badge-purple" style="font-size:13px;">Antrean: <?= e($kode_emr_tampil) ?> &bull; <?= e($ruang_emr_tampil) ?></span>
                     <a href="<?= base_url('dokter/panel_antrian.php') ?>" class="btn btn-secondary btn-sm" style="padding: 4px 10px; font-size:12px;">
                         <i class="bx bx-list-ul"></i> Panel Antrean
                     </a>
@@ -396,8 +489,8 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                     </div>
 
                     <div class="form-group mb-0">
-                        <label class="form-label required font-bold">Plan (P) - Rencana Terapi & Tindakan</label>
-                        <textarea name="plan" class="form-control" rows="2" required placeholder="Tindakan yang dilakukan dan instruksi pasca tindakan..."></textarea>
+                        <label class="form-label required font-bold">Plan (P) - Rencana Terapi, Tindakan & Edukasi Hari Ini</label>
+                        <textarea name="plan" class="form-control" rows="2" required placeholder="Tindakan yang dilakukan hari ini, terapi medikasi, serta instruksi pasca tindakan untuk pasien..."></textarea>
                     </div>
                 </div>
 
@@ -470,53 +563,143 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
 
                 <!-- SEKSI 5: E-PRESCRIPTION (RESEP ELEKTRONIK KE APOTEKER) -->
                 <div class="card p-6" style="border-radius:var(--radius-lg);">
-                    <div class="d-flex align-items-center justify-content-between mb-3">
-                        <h3 style="font-size:18px; color:var(--primary); margin:0;">
-                            <i class="bx bxs-capsule"></i> 5. Resep Obat Elektronik
-                        </h3>
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                        <div>
+                            <h3 style="font-size:18px; color:var(--primary); margin:0;">
+                                <i class="bx bxs-capsule"></i> 5. Resep Obat Elektronik
+                            </h3>
+                            <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
+                                Jumlah obat minum dihitung per <strong>tablet / kapsul / kaplet</strong> sesuai kebutuhan pasien (bukan per strip).
+                            </div>
+                        </div>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="tambahBarisResep()">
                             <i class="bx bx-plus"></i> Tambah Obat
                         </button>
                     </div>
 
-                    <div id="resep-container" style="display:flex; flex-direction:column; gap:12px;">
-                        <div class="grid grid-cols-4 gap-2 resep-row align-items-center">
-                            <div style="grid-column: span 1.5;">
-                                <input type="text" class="form-control obat-autocomplete" placeholder="Cari nama obat..." list="obat-datalist" onchange="pilihObatAutocomplete(this)">
-                                <input type="hidden" name="resep_obat_id[]" class="input-obat-id">
+                    <datalist id="signa-presets">
+                        <option value="3x1 sesudah makan">
+                        <option value="2x1 sesudah makan">
+                        <option value="1x1 sesudah makan">
+                        <option value="3x1 bila nyeri sesudah makan">
+                        <option value="Kumur 2x sehari setelah sikat gigi">
+                        <option value="Oleskan tipis 3x sehari pada area luka">
+                    </datalist>
+
+                    <div id="resep-container" style="display:flex; flex-direction:column; gap:14px;">
+                        <div class="resep-row p-3" style="border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--surface-subtle);">
+                            <div class="d-flex gap-2 align-items-start flex-wrap mb-2">
+                                <div style="flex:2; min-width:240px;">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Pilih Obat (Tersedia di Apotek)</label>
+                                    <select name="resep_obat_id[]" class="form-select select-obat" onchange="onSelectObat(this)">
+                                        <option value="">-- Pilih Obat --</option>
+                                        <?php foreach ($master_obat as $mo): 
+                                            $habis = ((int)$mo['stok'] <= 0);
+                                        ?>
+                                            <option value="<?= (int)$mo['id_obat'] ?>"
+                                                    data-stok="<?= (int)$mo['stok'] ?>"
+                                                    data-satuan="<?= e($mo['satuan']) ?>"
+                                                    data-harga="<?= (float)$mo['harga_jual'] ?>"
+                                                    data-nama="<?= e($mo['nama_obat']) ?>"
+                                                    <?= $habis ? 'disabled' : '' ?>>
+                                                <?= e($mo['nama_obat']) ?> — <?= $habis ? 'STOK HABIS (0 ' . e($mo['satuan']) . ')' : 'Stok: ' . (int)$mo['stok'] . ' ' . e($mo['satuan']) . ' (' . rupiah($mo['harga_jual']) . '/' . e($mo['satuan']) . ')' ?>
+                                            </option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                    <div class="obat-stok-info text-muted" style="font-size:11.5px; margin-top:4px;">Pilih obat untuk melihat sisa stok apotek.</div>
+                                </div>
+                                <div style="flex:1; min-width:130px;">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Dosis</label>
+                                    <input type="text" name="resep_dosis[]" class="form-control" placeholder="cth: 500mg">
+                                </div>
+                                <div style="padding-top:22px;">
+                                    <button type="button" class="btn btn-ghost btn-sm" onclick="hapusBarisResep(this)" title="Hapus Baris Obat">
+                                        <i class="bx bx-trash text-danger" style="font-size:18px;"></i>
+                                    </button>
+                                </div>
                             </div>
+
+                            <div class="d-flex gap-2 align-items-end flex-wrap mb-2">
+                                <div style="flex:2; min-width:200px;">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Aturan Minum / Pakai (Signa)</label>
+                                    <input type="text" name="resep_signa[]" class="form-control input-signa" list="signa-presets" placeholder="cth: 3x1 sesudah makan" oninput="onSignaOrDaysChange(this)">
+                                </div>
+                                <div style="flex:1; min-width:120px;">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Lama (Hari)</label>
+                                    <input type="number" name="resep_lama_hari[]" min="1" class="form-control input-lama-hari" placeholder="cth: 5" oninput="onSignaOrDaysChange(this)">
+                                </div>
+                                <div style="flex:1.2; min-width:155px;">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Jumlah Dibutuhkan</label>
+                                    <div class="d-flex align-items-center gap-1">
+                                        <input type="number" name="resep_qty[]" value="1" min="1" class="form-control input-resep-qty" style="width:85px;" oninput="onQtyChange(this)">
+                                        <span class="badge badge-secondary obat-unit-label" style="white-space:nowrap;">Unit</span>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div>
-                                <input type="text" name="resep_dosis[]" class="form-control" placeholder="Dosis (500mg)">
+                                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Catatan Obat (Opsional)</label>
+                                <input type="text" name="resep_catatan[]" class="form-control input-resep-catatan" placeholder="cth: Habiskan antibiotik, diminum bila nyeri, atau catatan beli sisa di apotek luar...">
                             </div>
-                            <div>
-                                <input type="text" name="resep_signa[]" class="form-control" placeholder="Aturan (3x1 sesudah makan)">
-                            </div>
-                            <div class="d-flex gap-2">
-                                <input type="number" name="resep_qty[]" value="1" min="1" class="form-control" style="width:65px;">
-                                <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.resep-row').remove()"><i class="bx bx-trash text-danger"></i></button>
+
+                            <div class="resep-stock-alert alert alert-danger mt-2 mb-0 p-2" style="display:none; font-size:12px;">
+                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                    <span class="resep-stock-msg font-bold"></span>
+                                    <button type="button" class="btn btn-warning btn-sm" onclick="gunakanSisaStok(this)">
+                                        <i class="bx bx-edit-alt"></i> Ambil Sisa Stok &amp; Tambah Catatan Beli Luar
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
-                    <datalist id="obat-datalist"></datalist>
                 </div>
 
-                <!-- SEKSI 6: TREATMENT PLAN & KONTROL BERIKUTNYA -->
+                <!-- SEKSI 6: TREATMENT PLAN & KONTROL BERIKUTNYA (OPSIONAL) -->
                 <div class="card p-6" style="border-radius:var(--radius-lg);">
-                    <h3 style="font-size:18px; color:var(--primary); margin-bottom:14px;">
-                        <i class="bx bx-calendar-event"></i> 6. Rencana Kunjungan Lanjutan (Treatment Plan)
-                    </h3>
-                    <div class="grid grid-cols-2 gap-4">
+                    <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+                        <h3 style="font-size:18px; color:var(--primary); margin:0;">
+                            <i class="bx bx-calendar-event"></i> 6. Jadwal Konsultasi / Kunjungan Lanjutan
+                        </h3>
+                        <span class="badge badge-secondary">Opsional</span>
+                    </div>
+                    <p class="text-muted" style="font-size:12.5px; margin-bottom:14px;">
+                        Bagian ini <strong>tidak wajib diisi</strong>. Jika diisi, rencana kontrol tampil di Portal Pasien — dokter dapat langsung membuatkan booking sekarang <em>atau</em> membiarkan pasien memilih jadwal &amp; booking sendiri.
+                    </p>
+                    <div class="grid grid-cols-2 gap-4 mb-3">
                         <div class="form-group mb-0">
-                            <label class="form-label font-bold">Rencana Tindakan Kunjungan Berikutnya:</label>
+                            <label class="form-label font-bold">Rencana Kunjungan Berikutnya <span class="text-muted" style="font-weight:400;">(Opsional)</span></label>
                             <textarea name="treatment_plan_rencana" class="form-control" rows="2" placeholder="Contoh: Kontrol PSA saluran akar tahap 2, preparasi mahkota..."></textarea>
                         </div>
                         <div class="form-group mb-0">
-                            <label class="form-label font-bold">Tanggal Kontrol Anjuran:</label>
-                            <input type="date" name="treatment_plan_tanggal" class="form-control" min="<?= date('Y-m-d') ?>">
+                            <label class="form-label font-bold">Tanggal Konsultasi Selanjutnya <span class="text-muted" style="font-weight:400;">(Opsional)</span></label>
+                            <input type="date" name="treatment_plan_tanggal" id="tp-tanggal" class="form-control" min="<?= date('Y-m-d') ?>" onchange="cekJadwalKontrolDokter()">
                             <span style="font-size:11px; color:var(--text-muted); margin-top:4px; display:block;">
-                                Otomatis menjadi pesan notifikasi pengingat ke akun pasien.
+                                Jika dikosongkan, pasien tetap bisa menentukan tanggal &amp; booking sendiri dari Portal Pasien.
                             </span>
                         </div>
+                    </div>
+
+                    <div id="tp-booking-options" class="p-3 rounded" style="background:var(--surface-subtle); border:1px solid var(--border-color);">
+                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+                            <label class="d-flex align-items-center gap-2 mb-0" style="cursor:pointer; font-size:13.5px; font-weight:700;">
+                                <input type="checkbox" name="treatment_plan_auto_book" id="tp-auto-book" value="1" onchange="toggleAutoBookKontrol()">
+                                <span>Langsung buatkan booking jadwal kontrol untuk pasien (ditentukan dokter)</span>
+                            </label>
+
+                            <div id="tp-jam-wrapper" style="display:none; align-items:center; gap:8px;">
+                                <label class="form-label mb-0" style="font-size:12px;">Estimasi Jam:</label>
+                                <select name="treatment_plan_jam" id="tp-jam" class="form-select form-select-sm" style="width:130px;">
+                                    <option value="09:00:00">09:00 WIB</option>
+                                    <option value="10:00:00">10:00 WIB</option>
+                                    <option value="11:00:00">11:00 WIB</option>
+                                    <option value="15:00:00">15:00 WIB</option>
+                                    <option value="16:00:00">16:00 WIB</option>
+                                    <option value="17:00:00">17:00 WIB</option>
+                                    <option value="19:00:00">19:00 WIB</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="tp-kuota-info" style="font-size:12px; margin-top:8px; display:none;"></div>
                     </div>
                 </div>
             </div>
@@ -538,8 +721,16 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                             <strong id="summary-tindakan">Rp 0</strong>
                         </div>
                         <div class="d-flex justify-content-between">
+                            <span class="text-muted">Estimasi Obat:</span>
+                            <strong id="summary-obat">Rp 0</strong>
+                        </div>
+                        <div class="d-flex justify-content-between">
                             <span class="text-muted">Biaya Administrasi:</span>
                             <strong><?= rupiah($klinik_cfg['biaya_admin'] ?? 15000) ?></strong>
+                        </div>
+                        <div class="d-flex justify-content-between border-top pt-2 mt-1" style="font-size:15px;">
+                            <span class="font-bold">Total Estimasi:</span>
+                            <strong class="text-primary" id="summary-total"><?= rupiah((float)($klinik_cfg['biaya_konsultasi'] ?? 50000) + (float)($klinik_cfg['biaya_admin'] ?? 15000)) ?></strong>
                         </div>
                     </div>
 
@@ -562,6 +753,61 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
 
 <script src="<?= base_url('assets/js/odontogram.js') ?>"></script>
 <script>
+const MASTER_OBAT = <?= json_encode($master_obat) ?>;
+const BIAYA_DASAR_KLINIK = <?= (float)($klinik_cfg['biaya_konsultasi'] ?? 50000) + (float)($klinik_cfg['biaya_admin'] ?? 15000) ?>;
+const ID_DOKTER_REKAM = <?= (int)$id_dokter_rekam ?>;
+let tpJadwalValid = true;
+
+function toggleAutoBookKontrol() {
+    const chk = document.getElementById('tp-auto-book');
+    const jamWrap = document.getElementById('tp-jam-wrapper');
+    if (!chk || !jamWrap) return;
+    jamWrap.style.display = chk.checked ? 'flex' : 'none';
+    cekJadwalKontrolDokter();
+}
+
+async function cekJadwalKontrolDokter() {
+    const tglEl = document.getElementById('tp-tanggal');
+    const chk = document.getElementById('tp-auto-book');
+    const infoBox = document.getElementById('tp-kuota-info');
+    if (!tglEl || !infoBox) return;
+
+    const tgl = tglEl.value;
+    if (!tgl) {
+        tpJadwalValid = !(chk && chk.checked);
+        if (chk && chk.checked) {
+            infoBox.style.display = 'block';
+            infoBox.className = 'text-warning font-bold';
+            infoBox.innerHTML = '<i class="bx bx-info-circle"></i> Pilih tanggal konsultasi terlebih dahulu untuk auto-booking.';
+        } else {
+            infoBox.style.display = 'none';
+        }
+        return;
+    }
+
+    infoBox.style.display = 'block';
+    infoBox.className = 'text-muted';
+    infoBox.innerHTML = '<i class="bx bx-loader-alt bx-spin"></i> Memeriksa jadwal praktik &amp; sisa kuota dokter...';
+
+    try {
+        const res = await fetch(`<?= base_url('api/cek_kuota.php') ?>?dokter=${ID_DOKTER_REKAM}&tanggal=${encodeURIComponent(tgl)}`);
+        const data = await res.json();
+        if (data.status) {
+            tpJadwalValid = true;
+            infoBox.className = 'text-success';
+            infoBox.innerHTML = `<i class="bx bx-check-circle"></i> Jadwal tersedia (${data.hari}, ${data.jam_mulai}–${data.jam_selesai} WIB &bull; Sisa kuota ${data.sisa}/${data.kuota_total}).`;
+        } else {
+            tpJadwalValid = !(chk && chk.checked);
+            infoBox.className = (chk && chk.checked) ? 'text-danger font-bold' : 'text-warning';
+            infoBox.innerHTML = `<i class="bx bx-error-circle"></i> ${escapeHtml(data.message)}` +
+                ((chk && chk.checked) ? ' (Hapus centang auto-booking atau pilih tanggal lain).' : ' (Tetap bisa disimpan sebagai anjuran agar pasien memilih tanggal lain).');
+        }
+    } catch (e) {
+        tpJadwalValid = true;
+        infoBox.style.display = 'none';
+    }
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     // Inisialisasi Odontogram
     Odontogram.init('interactive-odontogram-box', <?= json_encode($existing_odonto) ?>);
@@ -572,6 +818,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(res => {
             if (res.status) {
                 const dl = document.getElementById('icd10-list');
+                if (!dl) return;
                 res.data.forEach(d => {
                     const opt = document.createElement('option');
                     opt.value = d.kode;
@@ -581,20 +828,39 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
-    // Load Obat datalist
-    fetch('<?= base_url('api/obat_search.php') ?>')
-        .then(r => r.json())
-        .then(res => {
-            if (res.status) {
-                const dl = document.getElementById('obat-datalist');
-                res.data.forEach(o => {
-                    const opt = document.createElement('option');
-                    opt.value = o.nama_obat;
-                    opt.dataset.id = o.id_obat;
-                    dl.appendChild(opt);
+    const formEmr = document.getElementById('form-emr-dokter');
+    if (formEmr) {
+        formEmr.addEventListener('submit', function(e) {
+            const check = validasiSemuaStok();
+            if (!check.valid) {
+                e.preventDefault();
+                Swal.fire({
+                    icon: 'warning',
+                    title: check.title,
+                    html: check.message,
+                    confirmButtonColor: '#2BB5A0',
+                    confirmButtonText: 'Periksa Resep'
                 });
+                return false;
+            }
+            const chkAuto = document.getElementById('tp-auto-book');
+            const tglVal = document.getElementById('tp-tanggal')?.value || '';
+            if (chkAuto && chkAuto.checked && (!tglVal || !tpJadwalValid)) {
+                e.preventDefault();
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Jadwal Kontrol Belum Valid',
+                    text: !tglVal
+                        ? 'Pilih tanggal konsultasi terlebih dahulu jika mencentang auto-booking.'
+                        : 'Tanggal kontrol yang dipilih tidak tersedia di jadwal dokter. Pilih tanggal lain atau hapus centang auto-booking agar pasien bisa memilih tanggal sendiri.',
+                    confirmButtonColor: '#2BB5A0'
+                });
+                return false;
             }
         });
+    }
+
+    hitungSummaryBiaya();
 });
 
 function tambahBarisIcd10() {
@@ -644,46 +910,307 @@ function updateTarifTindakan(selectEl) {
 }
 
 function hitungSummaryBiaya() {
-    let total = 0;
+    let totalTindakan = 0;
     document.querySelectorAll('.tindakan-row').forEach(row => {
         const tarif = parseFloat(row.querySelector('.input-tarif').value) || 0;
         const qty = parseInt(row.querySelector('input[name="tindakan_qty[]"]').value) || 1;
-        total += (tarif * qty);
+        totalTindakan += (tarif * qty);
     });
-    document.getElementById('summary-tindakan').textContent = 'Rp ' + total.toLocaleString('id-ID');
+
+    let totalObat = 0;
+    document.querySelectorAll('.resep-row').forEach(row => {
+        const sel = row.querySelector('.select-obat');
+        if (!sel || !sel.value) return;
+        const opt = sel.options[sel.selectedIndex];
+        const harga = parseFloat(opt.dataset.harga || '0') || 0;
+        const qty = parseInt(row.querySelector('.input-resep-qty').value) || 0;
+        totalObat += (harga * qty);
+    });
+
+    const elTindakan = document.getElementById('summary-tindakan');
+    const elObat = document.getElementById('summary-obat');
+    const elTotal = document.getElementById('summary-total');
+
+    if (elTindakan) elTindakan.textContent = 'Rp ' + totalTindakan.toLocaleString('id-ID');
+    if (elObat) elObat.textContent = 'Rp ' + totalObat.toLocaleString('id-ID');
+    if (elTotal) elTotal.textContent = 'Rp ' + (BIAYA_DASAR_KLINIK + totalTindakan + totalObat).toLocaleString('id-ID');
+}
+
+function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+}
+
+function buildObatOptionsHtml() {
+    let html = '<option value="">-- Pilih Obat --</option>';
+    MASTER_OBAT.forEach(o => {
+        const stok = parseInt(o.stok, 10) || 0;
+        const harga = parseFloat(o.harga_jual) || 0;
+        const habis = stok <= 0;
+        const info = habis
+            ? `STOK HABIS (0 ${escapeHtml(o.satuan)})`
+            : `Stok: ${stok} ${escapeHtml(o.satuan)} (Rp ${harga.toLocaleString('id-ID')}/${escapeHtml(o.satuan)})`;
+        html += `<option value="${o.id_obat}" data-stok="${stok}" data-satuan="${escapeHtml(o.satuan)}" data-harga="${harga}" data-nama="${escapeHtml(o.nama_obat)}" ${habis ? 'disabled' : ''}>${escapeHtml(o.nama_obat)} — ${info}</option>`;
+    });
+    return html;
 }
 
 function tambahBarisResep() {
     const container = document.getElementById('resep-container');
     const div = document.createElement('div');
-    div.className = 'grid grid-cols-4 gap-2 resep-row align-items-center';
+    div.className = 'resep-row p-3';
+    div.style.cssText = 'border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--surface-subtle);';
     div.innerHTML = `
-        <div style="grid-column: span 1.5;">
-            <input type="text" class="form-control obat-autocomplete" placeholder="Cari nama obat..." list="obat-datalist" onchange="pilihObatAutocomplete(this)">
-            <input type="hidden" name="resep_obat_id[]" class="input-obat-id">
+        <div class="d-flex gap-2 align-items-start flex-wrap mb-2">
+            <div style="flex:2; min-width:240px;">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Pilih Obat (Tersedia di Apotek)</label>
+                <select name="resep_obat_id[]" class="form-select select-obat" onchange="onSelectObat(this)">
+                    ${buildObatOptionsHtml()}
+                </select>
+                <div class="obat-stok-info text-muted" style="font-size:11.5px; margin-top:4px;">Pilih obat untuk melihat sisa stok apotek.</div>
+            </div>
+            <div style="flex:1; min-width:130px;">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Dosis</label>
+                <input type="text" name="resep_dosis[]" class="form-control" placeholder="cth: 500mg">
+            </div>
+            <div style="padding-top:22px;">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="hapusBarisResep(this)" title="Hapus Baris Obat">
+                    <i class="bx bx-trash text-danger" style="font-size:18px;"></i>
+                </button>
+            </div>
+        </div>
+        <div class="d-flex gap-2 align-items-end flex-wrap mb-2">
+            <div style="flex:2; min-width:200px;">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Aturan Minum / Pakai (Signa)</label>
+                <input type="text" name="resep_signa[]" class="form-control input-signa" list="signa-presets" placeholder="cth: 3x1 sesudah makan" oninput="onSignaOrDaysChange(this)">
+            </div>
+            <div style="flex:1; min-width:120px;">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Lama (Hari)</label>
+                <input type="number" name="resep_lama_hari[]" min="1" class="form-control input-lama-hari" placeholder="cth: 5" oninput="onSignaOrDaysChange(this)">
+            </div>
+            <div style="flex:1.2; min-width:155px;">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Jumlah Dibutuhkan</label>
+                <div class="d-flex align-items-center gap-1">
+                    <input type="number" name="resep_qty[]" value="1" min="1" class="form-control input-resep-qty" style="width:85px;" oninput="onQtyChange(this)">
+                    <span class="badge badge-secondary obat-unit-label" style="white-space:nowrap;">Unit</span>
+                </div>
+            </div>
         </div>
         <div>
-            <input type="text" name="resep_dosis[]" class="form-control" placeholder="Dosis (500mg)">
+            <label class="form-label" style="font-size:12px; margin-bottom:4px;">Catatan Obat (Opsional)</label>
+            <input type="text" name="resep_catatan[]" class="form-control input-resep-catatan" placeholder="cth: Habiskan antibiotik, diminum bila nyeri, atau catatan beli sisa di apotek luar...">
         </div>
-        <div>
-            <input type="text" name="resep_signa[]" class="form-control" placeholder="Aturan (3x1 sesudah makan)">
-        </div>
-        <div class="d-flex gap-2">
-            <input type="number" name="resep_qty[]" value="1" min="1" class="form-control" style="width:65px;">
-            <button type="button" class="btn btn-ghost btn-sm" onclick="this.closest('.resep-row').remove()"><i class="bx bx-trash text-danger"></i></button>
+        <div class="resep-stock-alert alert alert-danger mt-2 mb-0 p-2" style="display:none; font-size:12px;">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span class="resep-stock-msg font-bold"></span>
+                <button type="button" class="btn btn-warning btn-sm" onclick="gunakanSisaStok(this)">
+                    <i class="bx bx-edit-alt"></i> Ambil Sisa Stok &amp; Tambah Catatan Beli Luar
+                </button>
+            </div>
         </div>
     `;
     container.appendChild(div);
 }
 
-function pilihObatAutocomplete(inputEl) {
-    const row = inputEl.closest('.resep-row');
-    const val = inputEl.value;
-    const dl = document.getElementById('obat-datalist');
-    const opt = Array.from(dl.options).find(o => o.value === val);
-    if (opt) {
-        row.querySelector('.input-obat-id').value = opt.dataset.id;
+function hapusBarisResep(btnEl) {
+    const container = document.getElementById('resep-container');
+    const row = btnEl.closest('.resep-row');
+    if (container.querySelectorAll('.resep-row').length > 1) {
+        row.remove();
+    } else {
+        row.querySelector('.select-obat').value = '';
+        row.querySelector('input[name="resep_dosis[]"]').value = '';
+        row.querySelector('.input-signa').value = '';
+        row.querySelector('.input-lama-hari').value = '';
+        const qtyInput = row.querySelector('.input-resep-qty');
+        qtyInput.value = 1;
+        delete qtyInput.dataset.manualQty;
+        row.querySelector('.input-resep-catatan').value = '';
+        onSelectObat(row.querySelector('.select-obat'));
     }
+    validasiSemuaStok();
+    hitungSummaryBiaya();
+}
+
+function onSelectObat(selectEl) {
+    const row = selectEl.closest('.resep-row');
+    const opt = selectEl.options[selectEl.selectedIndex];
+    const infoEl = row.querySelector('.obat-stok-info');
+    const unitEl = row.querySelector('.obat-unit-label');
+
+    if (!selectEl.value) {
+        infoEl.textContent = 'Pilih obat untuk melihat sisa stok apotek.';
+        infoEl.className = 'obat-stok-info text-muted';
+        unitEl.textContent = 'Unit';
+    } else {
+        const stok = parseInt(opt.dataset.stok || '0', 10);
+        const satuan = opt.dataset.satuan || 'Unit';
+        const harga = parseFloat(opt.dataset.harga || '0');
+        unitEl.textContent = satuan;
+        infoEl.innerHTML = `Tersedia di apotek: <strong>${stok} ${escapeHtml(satuan)}</strong> &bull; Harga: Rp ${harga.toLocaleString('id-ID')}/${escapeHtml(satuan)}`;
+        infoEl.className = stok <= 10 ? 'obat-stok-info text-warning' : 'obat-stok-info text-success';
+        recalcQtyFromSignaDays(row);
+    }
+
+    validasiSemuaStok();
+    hitungSummaryBiaya();
+}
+
+function recalcQtyFromSignaDays(row) {
+    const sel = row.querySelector('.select-obat');
+    if (!sel || !sel.value) return;
+    const opt = sel.options[sel.selectedIndex];
+    const satuan = (opt.dataset.satuan || '').toLowerCase();
+    const isSolidOral = ['tablet', 'kaplet', 'kapsul'].includes(satuan);
+    const qtyInput = row.querySelector('.input-resep-qty');
+
+    if (!isSolidOral || qtyInput.dataset.manualQty === '1') {
+        return;
+    }
+
+    const signa = (row.querySelector('.input-signa').value || '').trim();
+    const days = parseInt(row.querySelector('.input-lama-hari').value || '0', 10);
+    const match = signa.match(/^(\d+)\s*[xX*]\s*(\d+)/);
+
+    if (match && days > 0) {
+        const perHari = parseInt(match[1], 10) * parseInt(match[2], 10);
+        if (perHari > 0) {
+            qtyInput.value = perHari * days;
+        }
+    }
+}
+
+function onSignaOrDaysChange(inputEl) {
+    const row = inputEl.closest('.resep-row');
+    recalcQtyFromSignaDays(row);
+    validasiSemuaStok();
+    hitungSummaryBiaya();
+}
+
+function onQtyChange(inputEl) {
+    inputEl.dataset.manualQty = '1';
+    validasiSemuaStok();
+    hitungSummaryBiaya();
+}
+
+function gunakanSisaStok(btnEl) {
+    const row = btnEl.closest('.resep-row');
+    const sel = row.querySelector('.select-obat');
+    if (!sel || !sel.value) return;
+    const opt = sel.options[sel.selectedIndex];
+    const stokTotal = parseInt(opt.dataset.stok || '0', 10);
+    const satuan = opt.dataset.satuan || 'Unit';
+    const qtyInput = row.querySelector('.input-resep-qty');
+    const diminta = parseInt(qtyInput.value || '1', 10);
+
+    // Hitung sisa stok yang masih bebas (dikurangi baris lain dengan obat yang sama)
+    let terpakaiBarisLain = 0;
+    document.querySelectorAll('.resep-row').forEach(r => {
+        if (r === row) return;
+        const s = r.querySelector('.select-obat');
+        if (s && s.value === sel.value) {
+            terpakaiBarisLain += (parseInt(r.querySelector('.input-resep-qty').value || '0', 10) || 0);
+        }
+    });
+    const sisaTersedia = Math.max(0, stokTotal - terpakaiBarisLain);
+
+    if (sisaTersedia <= 0) {
+        Swal.fire({
+            icon: 'info',
+            title: 'Stok Sudah Terpakai Habis',
+            text: 'Seluruh sisa stok obat ini sudah dipakai pada baris resep lain.',
+            confirmButtonColor: '#2BB5A0'
+        });
+        return;
+    }
+
+    const kurang = Math.max(1, diminta - sisaTersedia);
+    qtyInput.value = sisaTersedia;
+    qtyInput.dataset.manualQty = '1';
+
+    const catInput = row.querySelector('.input-resep-catatan');
+    const noteText = `Stok apotek klinik hanya tersedia ${sisaTersedia} ${satuan}; silakan beli sisa ${kurang} ${satuan} di apotek luar.`;
+    const existing = (catInput.value || '').trim();
+    if (!existing.includes('apotek luar')) {
+        catInput.value = existing ? `${existing}. ${noteText}` : noteText;
+    }
+
+    validasiSemuaStok();
+    hitungSummaryBiaya();
+}
+
+function validasiSemuaStok() {
+    const rows = Array.from(document.querySelectorAll('.resep-row'));
+    const totalsByObat = {};
+
+    rows.forEach(row => {
+        const sel = row.querySelector('.select-obat');
+        const qtyInput = row.querySelector('.input-resep-qty');
+        if (!sel || !sel.value) return;
+        const idObat = sel.value;
+        const qty = parseInt(qtyInput.value || '0', 10) || 0;
+        const opt = sel.options[sel.selectedIndex];
+        if (!totalsByObat[idObat]) {
+            totalsByObat[idObat] = {
+                nama: opt.dataset.nama || 'Obat',
+                stok: parseInt(opt.dataset.stok || '0', 10),
+                satuan: opt.dataset.satuan || 'Unit',
+                total: 0
+            };
+        }
+        totalsByObat[idObat].total += qty;
+    });
+
+    let firstError = null;
+
+    rows.forEach(row => {
+        const sel = row.querySelector('.select-obat');
+        const alertBox = row.querySelector('.resep-stock-alert');
+        const msgEl = row.querySelector('.resep-stock-msg');
+        const qtyInput = row.querySelector('.input-resep-qty');
+
+        if (!sel || !sel.value) {
+            alertBox.style.display = 'none';
+            // Cek jika user mengisi detail obat tapi lupa pilih obatnya
+            const dosis = (row.querySelector('input[name="resep_dosis[]"]').value || '').trim();
+            const signa = (row.querySelector('.input-signa').value || '').trim();
+            const lama = (row.querySelector('.input-lama-hari').value || '').trim();
+            const cat = (row.querySelector('.input-resep-catatan').value || '').trim();
+            if ((dosis || signa || lama || cat) && !firstError) {
+                firstError = {
+                    title: 'Obat Belum Dipilih',
+                    message: 'Ada baris resep yang sudah diisi dosis/aturan/catatannya, namun nama obatnya belum dipilih dari dropdown.'
+                };
+            }
+            return;
+        }
+
+        const info = totalsByObat[sel.value];
+        const qty = parseInt(qtyInput.value || '0', 10) || 0;
+
+        if (qty <= 0) {
+            alertBox.style.display = 'block';
+            msgEl.textContent = 'Jumlah obat minimal 1 ' + info.satuan + '.';
+            if (!firstError) {
+                firstError = {
+                    title: 'Jumlah Obat Tidak Valid',
+                    message: `Jumlah untuk <strong>${escapeHtml(info.nama)}</strong> harus minimal 1 ${escapeHtml(info.satuan)}.`
+                };
+            }
+        } else if (info.total > info.stok) {
+            alertBox.style.display = 'block';
+            msgEl.textContent = `Melebihi stok apotek! Tersedia ${info.stok} ${info.satuan}, total diminta ${info.total} ${info.satuan}.`;
+            if (!firstError) {
+                firstError = {
+                    title: 'Stok Obat Tidak Mencukupi',
+                    message: `Permintaan <strong>${escapeHtml(info.nama)}</strong> (${info.total} ${escapeHtml(info.satuan)}) melebihi stok apotek (${info.stok} ${escapeHtml(info.satuan)}).<br><br>Silakan klik tombol <strong>"Ambil Sisa Stok &amp; Tambah Catatan Beli Luar"</strong> atau kurangi jumlahnya.`
+                };
+            }
+        } else {
+            alertBox.style.display = 'none';
+        }
+    });
+
+    return firstError ? { valid: false, ...firstError } : { valid: true };
 }
 </script>
 <?php

@@ -20,6 +20,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $id_dokter = (int)($_POST['id_dokter'] ?? 0);
+    $kode_dokter = strtoupper(trim((string)preg_replace('/[^A-Za-z0-9]/', '', $_POST['kode_dokter'] ?? '')));
+    $kode_ruangan_default = strtoupper(trim((string)preg_replace('/[^A-Za-z0-9]/', '', $_POST['kode_ruangan_default'] ?? 'R1'))) ?: 'R1';
+    $ruangan_default = trim($_POST['ruangan_default'] ?? 'Ruang 1') ?: 'Ruang 1';
     $spesialisasi = $_POST['spesialisasi'] ?? 'Umum';
     $no_str = trim($_POST['no_str'] ?? '');
     $persen_fee = (float)($_POST['persen_fee'] ?? 25.00);
@@ -27,14 +30,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($id_dokter > 0) {
         try {
+            if ($kode_dokter === '') {
+                throw new Exception('Kode inisial dokter tidak boleh kosong (contoh: B, S, A).');
+            }
+
+            $stmt_dup = $pdo->prepare("SELECT u.nama_lengkap FROM dokter d JOIN pengguna u ON d.id_pengguna = u.id_pengguna WHERE d.kode_dokter = ? AND d.id_dokter != ? LIMIT 1");
+            $stmt_dup->execute([$kode_dokter, $id_dokter]);
+            if ($dup_nama = $stmt_dup->fetchColumn()) {
+                $stmt_curr = $pdo->prepare("SELECT u.nama_lengkap FROM dokter d JOIN pengguna u ON d.id_pengguna = u.id_pengguna WHERE d.id_dokter = ? LIMIT 1");
+                $stmt_curr->execute([$id_dokter]);
+                $curr_nama = (string)($stmt_curr->fetchColumn() ?: 'Dokter');
+                $saran = suggest_kode_dokter($pdo, $curr_nama, $id_dokter);
+                throw new Exception("Kode dokter '$kode_dokter' sudah digunakan oleh Dr. $dup_nama. Silakan gunakan kode unik lain (saran: '$saran').");
+            }
+
             $stmt = $pdo->prepare("
                 UPDATE dokter 
-                SET spesialisasi = ?, no_str = ?, persen_fee = ?, bio = ?
+                SET kode_dokter = ?, kode_ruangan_default = ?, ruangan_default = ?, spesialisasi = ?, no_str = ?, persen_fee = ?, bio = ?
                 WHERE id_dokter = ?
             ");
-            $stmt->execute([$spesialisasi, $no_str, $persen_fee, $bio, $id_dokter]);
-            catat_log($pdo, 'Update Profil Dokter', "Mengubah data dokter #$id_dokter (Spesialisasi: $spesialisasi, Fee: $persen_fee%)");
-            set_flash('success', 'Profil Dokter Disimpan', 'Data spesialisasi dan persentase fee sharing berhasil diperbarui.');
+            $stmt->execute([$kode_dokter, $kode_ruangan_default, $ruangan_default, $spesialisasi, $no_str, $persen_fee, $bio, $id_dokter]);
+            catat_log($pdo, 'Update Profil Dokter', "Mengubah data dokter #$id_dokter (Kode: $kode_dokter, Ruang Default: $kode_ruangan_default, Spesialisasi: $spesialisasi, Fee: $persen_fee%)");
+            set_flash('success', 'Profil Dokter Disimpan', 'Kode dokter, ruang default, spesialisasi, dan persentase fee sharing berhasil diperbarui.');
         } catch (Exception $e) {
             set_flash('error', 'Gagal Memperbarui', $e->getMessage());
         }
@@ -92,11 +109,16 @@ render_staff_layout('Kelola Dokter Gigi', function() {
                                 Dr. <?= e($d['nama_lengkap']) ?>
                             </h3>
                             <span class="badge badge-mint"><?= e($d['spesialisasi']) ?></span>
+                            <span class="badge badge-primary" style="margin-left:4px;" title="Prefix Kode Antrean Default">Kode: <?= e(($d['kode_ruangan_default'] ?: 'R1') . ($d['kode_dokter'] ?: '?')) ?></span>
                         </div>
                     </div>
 
                     <!-- Detail Spesifikasi -->
                     <div class="mb-3" style="font-size:var(--text-sm);">
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="text-muted">Kode Inisial &amp; Ruang Default:</span>
+                            <strong><span class="badge badge-secondary"><?= e($d['kode_dokter'] ?: '-') ?></span> &bull; <?= e($d['kode_ruangan_default'] ?: 'R1') ?> (<?= e($d['ruangan_default'] ?: 'Ruang 1') ?>)</strong>
+                        </div>
                         <div class="d-flex justify-content-between mb-2">
                             <span class="text-muted">No. STR:</span>
                             <strong><?= e($d['no_str'] ?: '-') ?></strong>
@@ -180,6 +202,24 @@ render_staff_layout('Kelola Dokter Gigi', function() {
                     <input type="text" name="no_str" id="dokter-str" class="form-control" placeholder="Contoh: STR-12345-2026">
                 </div>
 
+                <div class="row g-3 mb-3">
+                    <div class="col-4">
+                        <label class="form-label font-bold">Kode Dokter <span class="text-danger">*</span></label>
+                        <input type="text" name="kode_dokter" id="dokter-kode" class="form-control" maxlength="10" style="text-transform:uppercase; font-weight:700;" placeholder="B / BP" required oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'')">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label font-bold">Kode Ruang Default</label>
+                        <input type="text" name="kode_ruangan_default" id="dokter-kode-ruang" class="form-control" maxlength="10" style="text-transform:uppercase; font-weight:700;" placeholder="R1" required oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'')">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label font-bold">Ruang Default</label>
+                        <input type="text" name="ruangan_default" id="dokter-nama-ruang" class="form-control" maxlength="50" placeholder="Ruang 1" required>
+                    </div>
+                    <div class="col-12" style="margin-top:4px;">
+                        <small class="text-muted">Contoh kode antrean: <strong id="preview-kode-antrian">R1B-001</strong>. Pengaturan ruang per hari ada di menu <strong>Jadwal Dokter</strong>.</small>
+                    </div>
+                </div>
+
                 <div class="mb-4">
                     <label class="form-label font-bold">Bio / Deskripsi Publik</label>
                     <textarea name="bio" id="dokter-bio" class="form-control" rows="3" placeholder="Profil edukasi dan pengalaman dokter..."></textarea>
@@ -194,6 +234,15 @@ render_staff_layout('Kelola Dokter Gigi', function() {
     </div>
 
     <script>
+    function updatePreviewKodeDokter() {
+        var kd = (document.getElementById('dokter-kode').value || 'D').toUpperCase();
+        var kr = (document.getElementById('dokter-kode-ruang').value || 'R1').toUpperCase();
+        document.getElementById('preview-kode-antrian').innerText = kr + kd + '-001';
+    }
+
+    document.getElementById('dokter-kode').addEventListener('input', updatePreviewKodeDokter);
+    document.getElementById('dokter-kode-ruang').addEventListener('input', updatePreviewKodeDokter);
+
     function bukaModalEditDokter(d) {
         document.getElementById('modal-dokter-title').innerText = 'Edit Dokter: Dr. ' + d.nama_lengkap;
         document.getElementById('dokter-id').value = d.id_dokter;
@@ -201,6 +250,10 @@ render_staff_layout('Kelola Dokter Gigi', function() {
         document.getElementById('dokter-spesialisasi').value = d.spesialisasi;
         document.getElementById('dokter-fee').value = d.persen_fee;
         document.getElementById('dokter-str').value = d.no_str || '';
+        document.getElementById('dokter-kode').value = d.kode_dokter || '';
+        document.getElementById('dokter-kode-ruang').value = d.kode_ruangan_default || 'R1';
+        document.getElementById('dokter-nama-ruang').value = d.ruangan_default || 'Ruang 1';
+        updatePreviewKodeDokter();
         document.getElementById('dokter-bio').value = d.bio || '';
         document.getElementById('modal-edit-dokter').style.display = 'flex';
     }

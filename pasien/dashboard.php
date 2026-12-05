@@ -38,7 +38,7 @@ render_patient_layout('Dashboard Pasien', function() {
     $today = date('Y-m-d');
     $next_3_days = date('Y-m-d', strtotime('+3 days'));
     $stmt_res = $pdo->prepare("
-        SELECT r.*, a.nomor_antrian, a.status as status_antrian,
+        SELECT r.*, a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.status as status_antrian,
                u.nama_lengkap as nama_dokter, d.spesialisasi, l.nama_layanan
         FROM reservasi r
         LEFT JOIN antrian a ON a.id_reservasi = r.id_reservasi
@@ -71,6 +71,9 @@ render_patient_layout('Dashboard Pasien', function() {
     ");
     $stmt_last_emr->execute([$id_pasien]);
     $last_emr = $stmt_last_emr->fetch();
+
+    // Rencana Konsultasi / Kontrol Lanjutan dari Dokter
+    $rencana_kontrol_list = get_rencana_kontrol_pasien($pdo, (int)$id_pasien);
 ?>
 <div class="patient-dashboard fade-in">
     <!-- GREETING HERO -->
@@ -119,11 +122,13 @@ render_patient_layout('Dashboard Pasien', function() {
                     <?= e($antrean_aktif['kode_booking']) ?>
                 </div>
 
+                <?php $ruang_tiket = resolve_info_ruang_dokter($pdo, (int)$antrean_aktif['id_dokter'], $antrean_aktif['tanggal'], $antrean_aktif['jam']); ?>
                 <div class="grid grid-cols-2 gap-3" style="font-size:13px; border-top:1px solid var(--border-color); padding-top:12px;">
                     <div>
                         <span class="text-muted" style="display:block; font-size:11px;">Dokter Spesialis</span>
                         <strong><?= e($antrean_aktif['nama_dokter']) ?></strong>
                         <span style="display:block; font-size:11px; color:var(--accent);">Spesialis <?= e($antrean_aktif['spesialisasi']) ?></span>
+                        <span style="display:block; font-size:11px; color:var(--primary); font-weight:700; margin-top:2px;"><i class="bx bx-door-open"></i> <?= e($antrean_aktif['nama_ruangan'] ?: $ruang_tiket['nama_ruangan']) ?></span>
                     </div>
                     <div>
                         <span class="text-muted" style="display:block; font-size:11px;">Tindakan / Layanan</span>
@@ -143,9 +148,12 @@ render_patient_layout('Dashboard Pasien', function() {
             <div class="ticket-side">
                 <?php if ($antrean_aktif['nomor_antrian']): ?>
                     <span style="font-size:11px; text-transform:uppercase; font-weight:700; color:var(--text-muted);">Nomor Antrean</span>
-                    <div class="ticket-number-huge">
-                        A-<?= sprintf('%03d', $antrean_aktif['nomor_antrian']) ?>
+                    <div class="ticket-number-huge" style="font-size:28px;">
+                        <?= e(format_kode_antrian($antrean_aktif['kode_antrian'] ?? null, (int)$antrean_aktif['nomor_antrian'], $ruang_tiket['prefix'])) ?>
                     </div>
+                    <span style="font-size:11px; color:var(--primary); font-weight:700; margin-top:4px; display:block;">
+                        <?= e($antrean_aktif['nama_ruangan'] ?: $ruang_tiket['nama_ruangan']) ?>
+                    </span>
                 <?php else: ?>
                     <div style="background:#fff; padding:6px; border-radius:var(--radius-sm); border:1px solid var(--border-color); margin-bottom:8px;">
                         <img src="<?= base_url('qr.php?kode=' . urlencode($antrean_aktif['kode_booking'])) ?>" 
@@ -154,6 +162,59 @@ render_patient_layout('Dashboard Pasien', function() {
                     <span style="font-size:11px; color:var(--text-muted); font-weight:700;">Scan QR di Meja Resepsionis</span>
                 <?php endif; ?>
             </div>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <!-- RENCANA KONSULTASI / KONTROL LANJUTAN DARI DOKTER -->
+    <?php if (!empty($rencana_kontrol_list)): ?>
+    <div class="mb-6">
+        <h3 style="font-size:18px; margin-bottom:12px; color:var(--text-main); display:flex; align-items:center; gap:8px;">
+            <i class="bx bx-calendar-heart text-primary"></i> Jadwal Konsultasi / Kontrol Lanjutan
+        </h3>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+            <?php foreach ($rencana_kontrol_list as $tp):
+                $sudah_dibooking = !empty($tp['kode_booking']);
+            ?>
+                <div class="card p-4" style="border-left:5px solid <?= $sudah_dibooking ? 'var(--success)' : 'var(--primary)' ?>;">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+                        <div>
+                            <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                                <?php if ($sudah_dibooking): ?>
+                                    <span class="badge badge-success"><i class="bx bx-check-circle"></i> Sudah Dibooking (#<?= e($tp['kode_booking']) ?>)</span>
+                                    <span style="font-size:13px; font-weight:700; color:var(--primary);">
+                                        <?= tanggal_indo($tp['tanggal_booking'], true) ?> &bull; <?= substr($tp['jam_booking'], 0, 5) ?> WIB
+                                    </span>
+                                <?php else: ?>
+                                    <span class="badge badge-warning"><i class="bx bx-time-five"></i> Anjuran Kontrol Dokter</span>
+                                    <span style="font-size:13px; font-weight:700; color:var(--text-main);">
+                                        <?= !empty($tp['tanggal_kontrol_berikut']) ? 'Anjuran: ' . tanggal_indo($tp['tanggal_kontrol_berikut'], true) : 'Jadwal fleksibel (pilih tanggal Anda)' ?>
+                                    </span>
+                                <?php endif; ?>
+                            </div>
+                            <div style="font-size:14.5px; font-weight:700; color:var(--text-main);"><?= e($tp['rencana']) ?></div>
+                            <div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
+                                Bersama <?= e($tp['nama_dokter']) ?> (Spesialis <?= e($tp['spesialisasi']) ?>)
+                            </div>
+                        </div>
+
+                        <div class="d-flex gap-2">
+                            <?php if ($sudah_dibooking): ?>
+                                <a href="<?= base_url('booking_sukses.php?kode=' . urlencode($tp['kode_booking'])) ?>" class="btn btn-secondary btn-sm no-spa">
+                                    <i class="bx bx-qr"></i> Tiket &amp; QR
+                                </a>
+                                <a href="<?= base_url('pasien/janji_temu.php') ?>" class="btn btn-ghost btn-sm">
+                                    Kelola / Reschedule
+                                </a>
+                            <?php else: ?>
+                                <a href="<?= base_url('booking.php?id_plan=' . (int)$tp['id_plan']) ?>" class="btn btn-primary btn-sm no-spa">
+                                    <i class="bx bx-calendar-plus"></i> Booking Kontrol Sekarang
+                                </a>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                </div>
+            <?php endforeach; ?>
         </div>
     </div>
     <?php endif; ?>

@@ -10,7 +10,7 @@ require_once __DIR__ . '/../includes/helpers.php';
 require_once __DIR__ . '/../includes/auth.php';
 
 // Pastikan user memiliki akses staf
-if (!is_logged_in() || !in_array($_SESSION['role'] ?? '', ['apoteker', 'admin', 'dokter'])) {
+if (empty($_SESSION['id_pengguna']) || !in_array($_SESSION['role'] ?? '', ['apoteker', 'admin', 'dokter'])) {
     http_response_code(403);
     echo json_encode(['status' => 'error', 'message' => 'Akses ditolak.']);
     exit;
@@ -26,7 +26,7 @@ try {
             COALESCE(p.nama_pasien, res.nama_tamu) as nama_pasien,
             p.no_rm, p.alergi_obat,
             d.id_dokter, u.nama_lengkap as nama_dokter, d.spesialisasi,
-            a.nomor_antrian, a.prioritas
+            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas
         FROM resep r
         JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
         LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
@@ -68,13 +68,20 @@ try {
         $stmt_items->execute([$row['id_resep']]);
         $items = $stmt_items->fetchAll();
 
+        $ruang_rsp = resolve_info_ruang_dokter($pdo, (int)$row['id_dokter'], $row['tanggal_periksa']);
+        $kode_ant_rsp = !empty($row['nomor_antrian'])
+            ? format_kode_antrian($row['kode_antrian'] ?? null, (int)$row['nomor_antrian'], $ruang_rsp['prefix'])
+            : '-';
+
         $data[] = [
-            'id_resep'        => (int)$row['id_resep'],
-            'id_rekam'        => (int)$row['id_rekam'],
-            'status'          => $row['status'],
-            'catatan'         => $row['catatan_apoteker'],
-            'waktu'           => waktu_indo($row['created_at']),
-            'nomor_antrian'   => $row['nomor_antrian'] ?? '-',
+            'id_resep'             => (int)$row['id_resep'],
+            'id_rekam'             => (int)$row['id_rekam'],
+            'status'               => $row['status'],
+            'catatan'              => $row['catatan_apoteker'],
+            'waktu'                => waktu_indo($row['created_at']),
+            'nomor_antrian'        => $row['nomor_antrian'] ?? '-',
+            'kode_antrian_display' => $kode_ant_rsp,
+            'nama_ruangan'         => $row['nama_ruangan'] ?: $ruang_rsp['nama_ruangan'],
             'prioritas'       => (int)($row['prioritas'] ?? 0),
             'nama_pasien'     => $row['nama_pasien'],
             'no_rm'           => $row['no_rm'] ?? '-',

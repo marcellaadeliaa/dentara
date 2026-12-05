@@ -69,12 +69,17 @@ render_staff_layout('Dashboard Sentral Antrean Klinik', function() {
 
     <!-- Antrean Per Dokter / Ruangan Grid -->
     <div class="grid grid-cols-2 gap-6" id="rooms-queue-container">
-        <?php foreach ($dokters as $doc): ?>
+        <?php foreach ($dokters as $doc):
+            $ruang_doc = resolve_info_ruang_dokter($pdo, (int)$doc['id_dokter'], date('Y-m-d'));
+        ?>
         <div class="card p-5" id="room-card-<?= $doc['id_dokter'] ?>">
             <div class="d-flex align-items-center justify-content-between mb-3 pb-3" style="border-bottom:1px solid var(--border-color);">
                 <div>
                     <h3 style="font-size:18px; margin:0;"><?= e($doc['nama_lengkap']) ?></h3>
-                    <span class="badge badge-purple" style="font-size:11px;">Spesialis <?= e($doc['spesialisasi']) ?></span>
+                    <div class="d-flex flex-wrap gap-1 mt-1">
+                        <span class="badge badge-purple" style="font-size:11px;">Spesialis <?= e($doc['spesialisasi']) ?></span>
+                        <span class="badge badge-primary" style="font-size:11px;"><i class="bx bx-door-open"></i> <?= e($ruang_doc['nama_ruangan']) ?> (<?= e($ruang_doc['prefix']) ?>)</span>
+                    </div>
                 </div>
                 <span class="badge badge-mint" id="count-badge-<?= $doc['id_dokter'] ?>">0 Menunggu</span>
             </div>
@@ -135,9 +140,10 @@ async function refreshAntrianDashboard() {
 
             if (item.current) {
                 const c = item.current;
-                callNum.textContent = 'A-' + String(c.nomor_antrian).padStart(3, '0');
+                callNum.textContent = c.kode_antrian_display || ('A-' + String(c.nomor_antrian).padStart(3, '0'));
                 callPat.innerHTML = `
                     ${c.nama_pasien} 
+                    ${c.nama_ruangan ? `<div class="text-muted" style="font-size:12px; font-weight:600; margin-top:2px;"><i class="bx bx-door-open"></i> ${c.nama_ruangan}</div>` : ''}
                     ${c.alergi_obat ? `<span class="badge badge-danger" title="Alergi: ${c.alergi_obat}" style="font-size:10px;">ALERGI</span>` : ''}
                 `;
                 callAct.style.display = 'block';
@@ -170,7 +176,7 @@ async function refreshAntrianDashboard() {
                             <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; background:var(--surface-subtle); border-radius:var(--radius-sm); border:1px solid var(--border-color); font-size:13px;">
                                 <div class="d-flex align-items-center gap-2">
                                     <strong style="font-family:var(--font-heading); font-size:15px; color:var(--text-main);">
-                                        A-${String(w.nomor_antrian).padStart(3, '0')}
+                                        ${w.kode_antrian_display || ('A-' + String(w.nomor_antrian).padStart(3, '0'))}
                                     </strong>
                                     <span>${w.nama_pasien}</span>
                                     ${prioLabel}

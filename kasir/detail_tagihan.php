@@ -22,7 +22,7 @@ if ($id_tagihan <= 0) {
 $stmt = $pdo->prepare("
     SELECT 
         t.*,
-        a.id_antrian, a.nomor_antrian, a.id_reservasi,
+        a.id_antrian, a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.id_reservasi,
         COALESCE(p.nama_pasien, r.nama_tamu) as nama_pasien,
         p.id_pasien, p.no_rm, p.nik, p.no_hp, p.alamat,
         d.id_dokter, u.nama_lengkap as nama_dokter, d.spesialisasi,
@@ -220,7 +220,7 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
                 <div class="p-3 bg-light rounded" style="font-size:var(--text-xs);">
                     <div class="row g-2">
                         <div class="col-6"><strong>Dokter Pemeriksa:</strong> Dr. <?= e($tagihan['nama_dokter']) ?></div>
-                        <div class="col-6"><strong>Antrean:</strong> #<?= e($tagihan['nomor_antrian']) ?></div>
+                        <div class="col-6"><strong>Antrean:</strong> <?= !empty($tagihan['nomor_antrian']) ? e(format_kode_antrian($tagihan['kode_antrian'] ?? null, (int)$tagihan['nomor_antrian'])) : '-' ?><?= !empty($tagihan['nama_ruangan']) ? ' (' . e($tagihan['nama_ruangan']) . ')' : '' ?></div>
                         <div class="col-6"><strong>Biaya Konsultasi:</strong> <?= rupiah($tagihan['biaya_konsultasi']) ?></div>
                         <div class="col-6"><strong>Biaya Administrasi:</strong> <?= rupiah($tagihan['biaya_admin']) ?></div>
                     </div>

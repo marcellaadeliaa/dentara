@@ -79,11 +79,11 @@ $new_medicines = [
     [
         'nama_obat'     => 'Ciprofloxacin 500mg Kaplet',
         'kategori'      => 'Antibiotik',
-        'satuan'        => 'strip (10 tab)',
-        'harga_beli'    => 12000.00,
-        'harga_jual'    => 22000.00,
-        'stok'          => 80,
-        'stok_minimum'  => 15,
+        'satuan'        => 'Kaplet',
+        'harga_beli'    => 1200.00,
+        'harga_jual'    => 2200.00,
+        'stok'          => 800,
+        'stok_minimum'  => 150,
         'exp_date'      => '2027-05-15'
     ],
     [

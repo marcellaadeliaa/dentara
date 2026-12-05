@@ -125,6 +125,17 @@ render_patient_layout('Riwayat Rekam Medis', function() use ($id_pasien_aktif) {
                 ");
                 $stmt_rx->execute([$id_rekam]);
                 $reseps = $stmt_rx->fetchAll();
+
+                // Rencana Kontrol Lanjutan (Jika ada)
+                $stmt_tp = $pdo->prepare("
+                    SELECT tp.*, res.kode_booking, res.status AS status_booking
+                    FROM treatment_plan tp
+                    LEFT JOIN reservasi res ON tp.id_reservasi = res.id_reservasi AND res.status != 'dibatalkan'
+                    WHERE tp.id_rekam = ?
+                    LIMIT 1
+                ");
+                $stmt_tp->execute([$id_rekam]);
+                $tp = $stmt_tp->fetch();
             ?>
             <div class="emr-timeline-item">
                 <div class="emr-timeline-node">
@@ -199,8 +210,16 @@ render_patient_layout('Riwayat Rekam Medis', function() use ($id_pasien_aktif) {
                         <ul style="display:flex; flex-direction:column; gap:6px; font-size:13px;">
                             <?php foreach ($reseps as $rx): ?>
                                 <li>
-                                    <strong><?= e($rx['nama_obat']) ?></strong> (<?= $rx['jumlah'] ?> <?= e($rx['satuan']) ?>): 
-                                    <span class="text-primary font-bold"><?= e($rx['aturan_pakai']) ?></span>
+                                    <strong><?= e($rx['nama_obat']) ?></strong> (<?= $rx['jumlah'] ?> <?= e($rx['satuan']) ?><?= !empty($rx['dosis']) ? ' &bull; ' . e($rx['dosis']) : '' ?>): 
+                                    <span class="text-primary font-bold"><?= e($rx['aturan_pakai'] ?: '-') ?></span>
+                                    <?php if (!empty($rx['lama_hari'])): ?>
+                                        <span class="badge badge-mint" style="font-size:11px;">Selama <?= (int)$rx['lama_hari'] ?> hari</span>
+                                    <?php endif; ?>
+                                    <?php if (!empty($rx['catatan'])): ?>
+                                        <div style="font-size:12px; color:#92400E; margin-top:2px;">
+                                            <i class="bx bx-note"></i> Catatan dokter: <?= e($rx['catatan']) ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </li>
                             <?php endforeach; ?>
                         </ul>
@@ -208,9 +227,29 @@ render_patient_layout('Riwayat Rekam Medis', function() use ($id_pasien_aktif) {
                     <?php endif; ?>
 
                     <!-- Rencana Perawatan Berikutnya -->
-                    <?php if (!empty($rm['plan'])): ?>
+                    <?php if (!empty($rm['plan']) || !empty($tp)): ?>
                     <div style="font-size:13px; color:var(--text-muted); border-top:1px solid var(--border-color); padding-top:10px;">
-                        <strong>Instruksi & Rencana Kontrol:</strong> <?= e($rm['plan']) ?>
+                        <?php if (!empty($rm['plan'])): ?>
+                            <div><strong>Instruksi &amp; Rencana Terapi:</strong> <?= e($rm['plan']) ?></div>
+                        <?php endif; ?>
+                        <?php if (!empty($tp)): ?>
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-2 p-2 rounded" style="background:rgba(43,181,160,0.08); border:1px solid rgba(43,181,160,0.2);">
+                                <div style="color:var(--primary);">
+                                    <strong>Jadwal Kontrol Lanjutan:</strong>
+                                    <?= !empty($tp['tanggal_kontrol_berikut']) ? tanggal_indo($tp['tanggal_kontrol_berikut'], true) : 'Sesuai kebutuhan' ?>
+                                    &mdash; <?= e($tp['rencana']) ?>
+                                </div>
+                                <?php if (!empty($tp['kode_booking'])): ?>
+                                    <a href="<?= base_url('booking_sukses.php?kode=' . urlencode($tp['kode_booking'])) ?>" class="badge badge-success no-spa" style="text-decoration:none;">
+                                        Sudah Dibooking (#<?= e($tp['kode_booking']) ?>)
+                                    </a>
+                                <?php elseif ($tp['status'] === 'direncanakan'): ?>
+                                    <a href="<?= base_url('booking.php?id_plan=' . (int)$tp['id_plan']) ?>" class="btn btn-primary btn-sm no-spa" style="padding:4px 10px; font-size:12px;">
+                                        <i class="bx bx-calendar-plus"></i> Booking Kontrol
+                                    </a>
+                                <?php endif; ?>
+                            </div>
+                        <?php endif; ?>
                     </div>
                     <?php endif; ?>
                 </div>

@@ -60,7 +60,11 @@ if (!$antrian) {
     exit;
 }
 
-render_staff_layout('Pengaturan Prioritas Antrean', function() use ($antrian) {
+$ruang_ant = resolve_info_ruang_dokter($pdo, (int)$antrian['id_dokter'], $antrian['tanggal']);
+$kode_ant_tampil = format_kode_antrian($antrian['kode_antrian'] ?? null, (int)$antrian['nomor_antrian'], $ruang_ant['prefix']);
+$nama_ruang_tampil = $antrian['nama_ruangan'] ?: $ruang_ant['nama_ruangan'];
+
+render_staff_layout('Pengaturan Prioritas Antrean', function() use ($antrian, $kode_ant_tampil, $nama_ruang_tampil) {
 ?>
 <div class="fade-in" style="max-width:620px; margin:0 auto;">
     <div class="mb-6">
@@ -77,13 +81,14 @@ render_staff_layout('Pengaturan Prioritas Antrean', function() use ($antrian) {
             <div>
                 <span class="text-muted" style="font-size:11px; text-transform:uppercase; font-weight:700;">Nomor Antrean Pasien</span>
                 <div style="font-family:var(--font-heading); font-size:32px; font-weight:800; color:var(--primary); line-height:1; margin:4px 0;">
-                    A-<?= sprintf('%03d', $antrian['nomor_antrian']) ?>
+                    <?= e($kode_ant_tampil) ?>
                 </div>
                 <strong style="font-size:16px;"><?= e($antrian['nama_pasien']) ?></strong>
             </div>
             <div class="text-right">
                 <span class="badge badge-purple mb-1">Kode: <?= e($antrian['kode_booking']) ?></span>
                 <div style="font-size:13px; color:var(--text-muted);"><?= e($antrian['nama_dokter']) ?></div>
+                <div style="font-size:12px; color:var(--primary); font-weight:700;"><i class="bx bx-door-open"></i> <?= e($nama_ruang_tampil) ?></div>
             </div>
         </div>
 

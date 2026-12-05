@@ -52,8 +52,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Jika role adalah dokter, otomatis buat record di tabel dokter jika belum ada
             if ($role === 'dokter') {
-                $stmt_d = $pdo->prepare("INSERT INTO dokter (id_pengguna, spesialisasi, persen_fee) VALUES (?, 'Umum', 25.00)");
-                $stmt_d->execute([$new_id]);
+                $spesialisasi_dok = trim($_POST['spesialisasi'] ?? 'Umum') ?: 'Umum';
+                $no_str_dok       = trim($_POST['no_str'] ?? '-') ?: '-';
+                $persen_fee_dok   = (float)($_POST['persen_fee'] ?? 40.00);
+                $kode_dok_auto    = suggest_kode_dokter($pdo, $nama_lengkap);
+                $kode_ruang_def   = strtoupper(trim($_POST['kode_ruangan_default'] ?? 'R1')) ?: 'R1';
+                $ruang_def        = trim($_POST['ruangan_default'] ?? 'Ruang 1') ?: 'Ruang 1';
+                $stmt_d = $pdo->prepare("INSERT INTO dokter (id_pengguna, kode_dokter, kode_ruangan_default, ruangan_default, spesialisasi, no_str, persen_fee) VALUES (?, ?, ?, ?, ?, ?, ?)");
+                $stmt_d->execute([$new_id, $kode_dok_auto, $kode_ruang_def, $ruang_def, $spesialisasi_dok, $no_str_dok, $persen_fee_dok]);
             }
 
             catat_log($pdo, 'Tambah Staff', "Menambahkan akun staff baru: $username ($role)");
@@ -66,6 +72,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 WHERE id_pengguna = ?
             ");
             $stmt->execute([$nama_lengkap, $email, $no_hp, $role, $status, $id_pengguna]);
+
+            if ($role === 'dokter') {
+                $stmt_chk_d = $pdo->prepare("SELECT id_dokter FROM dokter WHERE id_pengguna = ? LIMIT 1");
+                $stmt_chk_d->execute([$id_pengguna]);
+                if (!$stmt_chk_d->fetchColumn()) {
+                    $spesialisasi_dok = trim($_POST['spesialisasi'] ?? 'Umum') ?: 'Umum';
+                    $no_str_dok       = trim($_POST['no_str'] ?? '-') ?: '-';
+                    $persen_fee_dok   = (float)($_POST['persen_fee'] ?? 40.00);
+                    $kode_dok_auto    = suggest_kode_dokter($pdo, $nama_lengkap);
+                    $kode_ruang_def   = strtoupper(trim($_POST['kode_ruangan_default'] ?? 'R1')) ?: 'R1';
+                    $ruang_def        = trim($_POST['ruangan_default'] ?? 'Ruang 1') ?: 'Ruang 1';
+                    $stmt_d = $pdo->prepare("INSERT INTO dokter (id_pengguna, kode_dokter, kode_ruangan_default, ruangan_default, spesialisasi, no_str, persen_fee) VALUES (?, ?, ?, ?, ?, ?, ?)");
+                    $stmt_d->execute([$id_pengguna, $kode_dok_auto, $kode_ruang_def, $ruang_def, $spesialisasi_dok, $no_str_dok, $persen_fee_dok]);
+                }
+            }
+
             catat_log($pdo, 'Edit Staff', "Mengubah data akun #$id_pengguna ($nama_lengkap)");
             set_flash('success', 'Data Diperbarui', "Informasi pengguna $nama_lengkap berhasil disimpan.");
 
@@ -276,7 +298,7 @@ render_staff_layout('Manajemen Pengguna & Staff', function() {
                 <div class="row g-3 mb-4">
                     <div class="col-6">
                         <label class="form-label font-bold">Role Hak Akses <span class="text-danger">*</span></label>
-                        <select name="role" id="staff-role" class="form-select">
+                        <select name="role" id="staff-role" class="form-select" onchange="toggleDokterFields()">
                             <option value="resepsionis">Resepsionis</option>
                             <option value="dokter">Dokter</option>
                             <option value="apoteker">Apoteker</option>
@@ -290,6 +312,34 @@ render_staff_layout('Manajemen Pengguna & Staff', function() {
                             <option value="aktif">Aktif</option>
                             <option value="nonaktif">Nonaktif (Resign / Cuti)</option>
                         </select>
+                    </div>
+                </div>
+
+                <!-- Field Tambahan Khusus Role Dokter -->
+                <div id="fields-khusus-dokter" style="display:none; background:var(--surface-subtle); padding:12px; border-radius:8px; margin-bottom:16px; border:1px solid var(--border-color);">
+                    <div style="font-size:12px; font-weight:700; color:var(--primary-teal); margin-bottom:8px;">
+                        <i class="bx bxs-user-badge"></i> Profil Praktik Dokter
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-5">
+                            <label class="form-label" style="font-size:12px;">Spesialisasi</label>
+                            <select name="spesialisasi" id="staff-dok-spesialisasi" class="form-select form-select-sm">
+                                <option value="Umum">Umum</option>
+                                <option value="Konservasi">Konservasi</option>
+                                <option value="Ortodonti">Ortodonti</option>
+                                <option value="Bedah Mulut">Bedah Mulut</option>
+                                <option value="Pedodonti">Pedodonti</option>
+                                <option value="Periodonti">Periodonti</option>
+                            </select>
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label" style="font-size:12px;">No. STR</label>
+                            <input type="text" name="no_str" id="staff-dok-str" class="form-control form-control-sm" placeholder="STR-...">
+                        </div>
+                        <div class="col-3">
+                            <label class="form-label" style="font-size:12px;">Fee (%)</label>
+                            <input type="number" name="persen_fee" id="staff-dok-fee" class="form-control form-control-sm" value="40" min="0" max="100" step="0.5">
+                        </div>
                     </div>
                 </div>
 
@@ -329,6 +379,11 @@ render_staff_layout('Manajemen Pengguna & Staff', function() {
     </div>
 
     <script>
+    function toggleDokterFields() {
+        const role = document.getElementById('staff-role').value;
+        document.getElementById('fields-khusus-dokter').style.display = (role === 'dokter') ? 'block' : 'none';
+    }
+
     function bukaModalTambah() {
         document.getElementById('modal-staff-title').innerText = 'Tambah Staff Baru';
         document.getElementById('staff-action').value = 'tambah';
@@ -338,6 +393,7 @@ render_staff_layout('Manajemen Pengguna & Staff', function() {
         document.getElementById('staff-pass').required = true;
         document.getElementById('staff-user').readOnly = false;
         document.getElementById('btn-submit-staff').innerText = 'Simpan Staff';
+        toggleDokterFields();
         document.getElementById('modal-staff').style.display = 'flex';
     }
 
@@ -355,6 +411,7 @@ render_staff_layout('Manajemen Pengguna & Staff', function() {
         document.getElementById('field-password-tambah').style.display = 'none';
         document.getElementById('staff-pass').required = false;
         document.getElementById('btn-submit-staff').innerText = 'Simpan Perubahan';
+        toggleDokterFields();
         document.getElementById('modal-staff').style.display = 'flex';
     }
 

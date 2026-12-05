@@ -66,15 +66,21 @@ try {
     // Cek jika sudah pernah check-in
     if ($res['status'] === 'check_in' || $res['status'] === 'selesai') {
         // Ambil nomor antrean yang sudah ada
-        $stmt_ant = $pdo->prepare("SELECT nomor_antrian, status FROM antrian WHERE id_reservasi = ?");
+        $stmt_ant = $pdo->prepare("SELECT nomor_antrian, kode_antrian, kode_ruangan, nama_ruangan, status FROM antrian WHERE id_reservasi = ?");
         $stmt_ant->execute([(int)$res['id_reservasi']]);
         $existing = $stmt_ant->fetch();
+        $ruang_ex = resolve_info_ruang_dokter($pdo, (int)$res['id_dokter'], $today, $res['jam'] ?? null);
+        $kode_ex  = format_kode_antrian($existing['kode_antrian'] ?? null, (int)($existing['nomor_antrian'] ?? 0), $ruang_ex['prefix']);
+        $ruang_nm = $existing['nama_ruangan'] ?: $ruang_ex['nama_ruangan'];
 
         echo json_encode([
             'status'        => false,
             'already_done'  => true,
-            'message'       => "Pasien sudah check-in sebelumnya dengan nomor antrean A-" . sprintf('%03d', $existing['nomor_antrian'] ?? 0) . " (Status: {$existing['status']}).",
-            'nomor_antrian' => $existing['nomor_antrian'] ?? 0
+            'message'       => "Pasien sudah check-in sebelumnya dengan nomor antrean {$kode_ex} di {$ruang_nm} (Status: {$existing['status']}).",
+            'nomor_antrian' => $existing['nomor_antrian'] ?? 0,
+            'nomor_display' => $kode_ex,
+            'kode_antrian'  => $kode_ex,
+            'nama_ruangan'  => $ruang_nm
         ]);
         exit;
     }
@@ -92,20 +98,30 @@ try {
     $pdo->beginTransaction();
 
     $id_doc = (int)$res['id_dokter'];
+    $ruang  = resolve_info_ruang_dokter($pdo, $id_doc, $today, $res['jam'] ?? null);
     $stmt_next = $pdo->prepare("
         SELECT COALESCE(MAX(nomor_antrian), 0) + 1 
         FROM antrian 
         WHERE id_dokter = ? AND tanggal = ?
     ");
     $stmt_next->execute([$id_doc, $today]);
-    $next_nomor = (int)$stmt_next->fetchColumn();
+    $next_nomor   = (int)$stmt_next->fetchColumn();
+    $kode_antrian = format_kode_antrian(null, $next_nomor, $ruang['prefix']);
 
     // Insert ke tabel antrian
     $stmt_ins = $pdo->prepare("
-        INSERT INTO antrian (id_reservasi, id_dokter, tanggal, nomor_antrian, prioritas, status, waktu_checkin)
-        VALUES (?, ?, ?, ?, 0, 'menunggu', CURRENT_TIMESTAMP)
+        INSERT INTO antrian (id_reservasi, id_dokter, tanggal, nomor_antrian, kode_antrian, kode_ruangan, nama_ruangan, prioritas, status, waktu_checkin)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'menunggu', CURRENT_TIMESTAMP)
     ");
-    $stmt_ins->execute([(int)$res['id_reservasi'], $id_doc, $today, $next_nomor]);
+    $stmt_ins->execute([
+        (int)$res['id_reservasi'],
+        $id_doc,
+        $today,
+        $next_nomor,
+        $kode_antrian,
+        $ruang['kode_ruangan'],
+        $ruang['nama_ruangan']
+    ]);
 
     // Update reservasi jadi check_in
     $stmt_upd = $pdo->prepare("UPDATE reservasi SET status = 'check_in' WHERE id_reservasi = ?");
@@ -117,7 +133,10 @@ try {
         'status'         => true,
         'message'        => 'Check-In Berhasil! Nomor antrean telah diterbitkan.',
         'nomor_antrian'  => $next_nomor,
-        'nomor_display'  => 'A-' . sprintf('%03d', $next_nomor),
+        'nomor_display'  => $kode_antrian,
+        'kode_antrian'   => $kode_antrian,
+        'kode_ruangan'   => $ruang['kode_ruangan'],
+        'nama_ruangan'   => $ruang['nama_ruangan'],
         'kode_booking'   => $res['kode_booking'],
         'nama_pasien'    => $res['nama_pasien'],
         'no_rm'          => $res['no_rm'],

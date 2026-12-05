@@ -277,19 +277,28 @@ render_staff_layout('Manajemen Stok Obat', function() {
                         </select>
                     </div>
                     <div class="col-6">
-                        <label class="form-label font-bold">Satuan</label>
-                        <input type="text" name="satuan" id="obat-satuan" class="form-control" required placeholder="Tablet / Strip / Botol">
+                        <label class="form-label font-bold">Satuan (Terkecil / Kemasan)</label>
+                        <input type="text" name="satuan" id="obat-satuan" class="form-control" list="satuan-obat-list" required placeholder="Tablet / Kaplet / Kapsul / Botol / Tube">
+                        <datalist id="satuan-obat-list">
+                            <option value="Tablet">
+                            <option value="Kaplet">
+                            <option value="Kapsul">
+                            <option value="Botol">
+                            <option value="Tube">
+                            <option value="Sachet">
+                            <option value="Ampul">
+                        </datalist>
                     </div>
                 </div>
 
                 <div class="row g-3 mb-3">
                     <div class="col-6">
-                        <label class="form-label font-bold">Harga Beli (Rp)</label>
-                        <input type="number" name="harga_beli" id="obat-harga-beli" class="form-control" min="0" step="500" required>
+                        <label class="form-label font-bold">Harga Beli per Satuan (Rp)</label>
+                        <input type="number" name="harga_beli" id="obat-harga-beli" class="form-control" min="0" step="1" required>
                     </div>
                     <div class="col-6">
-                        <label class="form-label font-bold">Harga Jual (Rp)</label>
-                        <input type="number" name="harga_jual" id="obat-harga-jual" class="form-control" min="0" step="500" required>
+                        <label class="form-label font-bold">Harga Jual per Satuan (Rp)</label>
+                        <input type="number" name="harga_jual" id="obat-harga-jual" class="form-control" min="0" step="1" required>
                     </div>
                 </div>
 

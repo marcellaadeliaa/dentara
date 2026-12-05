@@ -156,15 +156,24 @@ $ticker_text .= "Harap menunggu hingga nomor antrean Anda dipanggil oleh dokter 
         osc2.stop(now + 1.2);
     }
 
+    function formatKodeTTS(kodeStr) {
+        if (!kodeStr) return '';
+        const parts = String(kodeStr).split('-');
+        const prefixSpaced = (parts[0] || '').split('').join(' ');
+        const numInt = parts[1] ? parseInt(parts[1], 10) : '';
+        return numInt ? `${prefixSpaced}, ${numInt}` : prefixSpaced;
+    }
+
     // Suara Panggilan Bahasa Indonesia via Web Speech API
-    function speakCall(nomor, namaDokter) {
+    function speakCall(kodeTampil, namaDokter, namaRuangan) {
         if (!('speechSynthesis' in window)) return;
 
         playDingDong();
 
         setTimeout(() => {
-            const formattedNomor = 'A ' + parseInt(nomor, 10);
-            const textToSpeak = `Nomor antrean, ${formattedNomor}. Silakan menuju ruang, ${namaDokter}.`;
+            const spokenKode = formatKodeTTS(kodeTampil);
+            const tujuanRuang = namaRuangan ? namaRuangan : 'ruang praktik';
+            const textToSpeak = `Nomor antrean, ${spokenKode}. Silakan menuju ${tujuanRuang}, ${namaDokter}.`;
             const utterance = new SpeechSynthesisUtterance(textToSpeak);
             utterance.lang = 'id-ID';
             utterance.rate = 0.9;
@@ -206,7 +215,10 @@ $ticker_text .= "Harap menunggu hingga nomor antrean Anda dipanggil oleh dokter 
                         activeCalling = {
                             ...room.current,
                             nama_dokter: room.nama_dokter,
-                            spesialisasi: room.spesialisasi
+                            spesialisasi: room.spesialisasi,
+                            kode_ruangan: room.current.kode_ruangan || room.kode_ruangan,
+                            nama_ruangan: room.current.nama_ruangan || room.nama_ruangan,
+                            kode_antrian_display: room.current.kode_antrian_display || ('A-' + String(room.current.nomor_antrian).padStart(3, '0'))
                         };
                     }
                 }
@@ -214,7 +226,9 @@ $ticker_text .= "Harap menunggu hingga nomor antrean Anda dipanggil oleh dokter 
                     room.waiting.forEach(w => {
                         allWaiting.push({
                             ...w,
-                            nama_dokter: room.nama_dokter
+                            nama_dokter: room.nama_dokter,
+                            nama_ruangan: w.nama_ruangan || room.nama_ruangan,
+                            kode_antrian_display: w.kode_antrian_display || ('A-' + String(w.nomor_antrian).padStart(3, '0'))
                         });
                     });
                 }
@@ -232,10 +246,10 @@ $ticker_text .= "Harap menunggu hingga nomor antrean Anda dipanggil oleh dokter 
 
             if (activeCalling) {
                 const callKey = `${activeCalling.id_antrian}_${activeCalling.waktu_panggil}`;
-                numEl.textContent = 'A-' + String(activeCalling.nomor_antrian).padStart(3, '0');
+                numEl.textContent = activeCalling.kode_antrian_display;
                 patEl.textContent = activeCalling.nama_pasien;
                 docEl.textContent = activeCalling.nama_dokter;
-                specEl.textContent = `Ruang Spesialis ${activeCalling.spesialisasi}`;
+                specEl.textContent = `${activeCalling.nama_ruangan || ('Ruang ' + activeCalling.spesialisasi)} • Spesialis ${activeCalling.spesialisasi}`;
 
                 // Jika nomor baru dipanggil, trigger audio TTS dan animasi flash
                 if (lastCalledId !== callKey) {
@@ -244,7 +258,7 @@ $ticker_text .= "Harap menunggu hingga nomor antrean Anda dipanggil oleh dokter 
                     setTimeout(() => box.classList.remove('is-calling'), 12000);
 
                     if (audioEnabled) {
-                        speakCall(activeCalling.nomor_antrian, activeCalling.nama_dokter);
+                        speakCall(activeCalling.kode_antrian_display, activeCalling.nama_dokter, activeCalling.nama_ruangan);
                     }
                 }
             } else {
@@ -267,9 +281,12 @@ $ticker_text .= "Harap menunggu hingga nomor antrean Anda dipanggil oleh dokter 
                     const prioText = w.prioritas == 2 ? '<span style="color:#EF4444;">(Darurat)</span>' : (w.prioritas == 1 ? '<span style="color:#F59E0B;">(Prioritas)</span>' : '');
                     html += `
                         <div class="tv-waiting-row">
-                            <span class="tv-waiting-number">A-${String(w.nomor_antrian).padStart(3, '0')}</span>
+                            <span class="tv-waiting-number">${w.kode_antrian_display}</span>
                             <span style="flex:1; margin-left:16px; font-size:18px;">${w.nama_pasien} ${prioText}</span>
-                            <span style="font-size:14px; color:#64DDBB;">${w.nama_dokter}</span>
+                            <div style="text-align:right;">
+                                <div style="font-size:14px; color:#64DDBB; font-weight:700;">${w.nama_dokter}</div>
+                                <div style="font-size:12px; color:#94A3B8;">${w.nama_ruangan || '-'}</div>
+                            </div>
                         </div>
                     `;
                 });

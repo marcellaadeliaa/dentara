@@ -59,6 +59,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt_ant = $pdo->prepare("DELETE FROM antrian WHERE id_reservasi = ? AND status = 'menunggu'");
         $stmt_ant->execute([$id_reservasi]);
 
+        // Kembalikan status treatment_plan terkait agar bisa dibooking ulang pasien
+        $stmt_tp_reset = $pdo->prepare("UPDATE treatment_plan SET id_reservasi = NULL, status = 'direncanakan' WHERE id_reservasi = ?");
+        $stmt_tp_reset->execute([$id_reservasi]);
+
         set_flash('success', 'Berhasil Dibatalkan', "Reservasi kode {$res['kode_booking']} telah dibatalkan.");
         header('Location: ' . base_url('pasien/janji_temu.php'));
         exit;
@@ -95,7 +99,7 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
         SELECT r.*, 
                u.nama_lengkap as nama_dokter, d.spesialisasi,
                l.nama_layanan,
-               a.nomor_antrian
+               a.nomor_antrian, a.kode_antrian, a.nama_ruangan
         FROM reservasi r
         JOIN dokter d ON r.id_dokter = d.id_dokter
         JOIN pengguna u ON d.id_pengguna = u.id_pengguna
@@ -106,17 +110,67 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
     ");
     $stmt->execute([$id_pasien_aktif]);
     $reservasis = $stmt->fetchAll();
+
+    $rencana_kontrol_list = get_rencana_kontrol_pasien($pdo, (int)$id_pasien_aktif);
 ?>
 <div class="fade-in">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-4 mb-6">
         <div>
             <h1 style="font-size:var(--text-2xl); margin-bottom:4px;">Kelola Janji Temu</h1>
-            <p class="text-muted" style="margin:0;">Riwayat jadwal kunjungan, reschedule, dan tiket antrean Anda.</p>
+            <p class="text-muted" style="margin:0;">Riwayat jadwal kunjungan, anjuran kontrol dari dokter, reschedule, dan tiket antrean Anda.</p>
         </div>
-        <a href="<?= base_url('booking.php') ?>" class="btn btn-primary btn-md">
+        <a href="<?= base_url('booking.php') ?>" class="btn btn-primary btn-md no-spa">
             <i class="bx bx-calendar-plus"></i> Booking Janji Baru
         </a>
     </div>
+
+    <!-- ANJURAN KONTROL LANJUTAN DARI DOKTER -->
+    <?php if (!empty($rencana_kontrol_list)): ?>
+    <div class="card p-5 mb-6" style="border-left:5px solid var(--primary); background:rgba(43,181,160,0.04);">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+            <h3 style="font-size:17px; margin:0; color:var(--primary);">
+                <i class="bx bx-calendar-check"></i> Rencana Konsultasi / Kontrol Lanjutan dari Dokter
+            </h3>
+            <span class="badge badge-mint"><?= count($rencana_kontrol_list) ?> Rencana Aktif</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+            <?php foreach ($rencana_kontrol_list as $tp):
+                $sudah_dibooking = !empty($tp['kode_booking']);
+            ?>
+                <div class="p-3 rounded d-flex justify-content-between align-items-center flex-wrap gap-3" style="background:var(--surface); border:1px solid var(--border-color);">
+                    <div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
+                            <?php if ($sudah_dibooking): ?>
+                                <span class="badge badge-success">Sudah Dibooking (#<?= e($tp['kode_booking']) ?>)</span>
+                                <span style="font-size:12.5px; font-weight:700;">
+                                    <?= tanggal_indo($tp['tanggal_booking'], true) ?> &bull; <?= substr($tp['jam_booking'], 0, 5) ?> WIB
+                                </span>
+                            <?php else: ?>
+                                <span class="badge badge-warning">Belum Dibooking</span>
+                                <span style="font-size:12.5px; font-weight:700;">
+                                    <?= !empty($tp['tanggal_kontrol_berikut']) ? 'Anjuran Dokter: ' . tanggal_indo($tp['tanggal_kontrol_berikut'], true) : 'Tanggal fleksibel (pilih sendiri)' ?>
+                                </span>
+                            <?php endif; ?>
+                        </div>
+                        <div style="font-weight:700; font-size:14px;"><?= e($tp['rencana']) ?></div>
+                        <div style="font-size:12px; color:var(--text-muted);"><?= e($tp['nama_dokter']) ?> (Spesialis <?= e($tp['spesialisasi']) ?>)</div>
+                    </div>
+                    <div>
+                        <?php if ($sudah_dibooking): ?>
+                            <a href="<?= base_url('booking_sukses.php?kode=' . urlencode($tp['kode_booking'])) ?>" class="btn btn-secondary btn-sm no-spa">
+                                <i class="bx bx-qr"></i> Lihat Tiket
+                            </a>
+                        <?php else: ?>
+                            <a href="<?= base_url('booking.php?id_plan=' . (int)$tp['id_plan']) ?>" class="btn btn-primary btn-sm no-spa">
+                                <i class="bx bx-calendar-plus"></i> Booking Kontrol Sekarang
+                            </a>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
 
     <?php if (empty($reservasis)): ?>
         <div class="card empty-state">
@@ -138,6 +192,8 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
                     default        => 'badge-warning'
                 };
                 $can_cancel = in_array($res['status'], ['menunggu', 'dikonfirmasi']) && $res['tanggal'] >= date('Y-m-d');
+                $ruang_res = resolve_info_ruang_dokter($pdo, (int)$res['id_dokter'], $res['tanggal'], $res['jam']);
+                $nama_ruang_res = $res['nama_ruangan'] ?: $ruang_res['nama_ruangan'];
             ?>
             <div class="card p-5 card-hover">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
@@ -147,7 +203,7 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
                             #<?= e($res['kode_booking']) ?>
                         </span>
                         <?php if ($res['nomor_antrian']): ?>
-                            <span class="badge badge-purple">Antrean A-<?= sprintf('%03d', $res['nomor_antrian']) ?></span>
+                            <span class="badge badge-purple">Antrean <?= e(format_kode_antrian($res['kode_antrian'] ?? null, (int)$res['nomor_antrian'], $ruang_res['prefix'])) ?></span>
                         <?php endif; ?>
                     </div>
 
@@ -161,6 +217,7 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
                         <span class="text-muted" style="display:block; font-size:12px;">Dokter Pemeriksa</span>
                         <strong><?= e($res['nama_dokter']) ?></strong>
                         <span style="display:block; font-size:12px; color:var(--accent);">Spesialis <?= e($res['spesialisasi']) ?></span>
+                        <span style="display:block; font-size:12px; color:var(--primary); font-weight:600; margin-top:2px;"><i class="bx bx-door-open"></i> <?= e($nama_ruang_res) ?></span>
                     </div>
 
                     <div>

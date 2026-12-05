@@ -29,7 +29,7 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
             t.*,
             COALESCE(p.nama_pasien, r.nama_tamu) as nama_pasien,
             p.no_rm, p.no_hp,
-            a.nomor_antrian, a.status as status_antrian,
+            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.status as status_antrian,
             d.id_dokter, u.nama_lengkap as nama_dokter,
             pem.id_pembayaran, pem.no_kuitansi, pem.metode as metode_bayar, pem.tanggal_bayar
         FROM tagihan t
@@ -185,8 +185,11 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
                             <tr style="<?= !$is_lunas ? 'background:rgba(255,107,107,0.03);' : '' ?>">
                                 <td class="text-center">
                                     <span class="badge badge-primary font-bold" style="font-size:var(--text-sm);">
-                                        #<?= e($t['nomor_antrian'] ?? '-') ?>
+                                        <?= !empty($t['nomor_antrian']) ? e(format_kode_antrian($t['kode_antrian'] ?? null, (int)$t['nomor_antrian'])) : '-' ?>
                                     </span>
+                                    <?php if (!empty($t['nama_ruangan'])): ?>
+                                        <div class="text-muted" style="font-size:11px; margin-top:2px;"><?= e($t['nama_ruangan']) ?></div>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <strong><?= e($t['nama_pasien']) ?></strong>

@@ -33,15 +33,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif ($action === 'selesai') {
                 $pdo->beginTransaction();
 
-                // 1. Ambil detail obat dalam resep ini
-                $stmt_items = $pdo->prepare("SELECT id_obat, jumlah FROM resep_detail WHERE id_resep = ?");
+                // 1. Ambil detail obat dalam resep ini (lock row stok)
+                $stmt_items = $pdo->prepare("
+                    SELECT rd.id_obat, rd.jumlah, o.nama_obat, o.stok, o.satuan
+                    FROM resep_detail rd
+                    JOIN obat o ON rd.id_obat = o.id_obat
+                    WHERE rd.id_resep = ?
+                    FOR UPDATE
+                ");
                 $stmt_items->execute([$id_resep]);
                 $items = $stmt_items->fetchAll();
 
-                // 2. Kurangi stok obat
+                // 2. Validasi & kurangi stok obat
                 foreach ($items as $item) {
-                    $stmt_stok = $pdo->prepare("UPDATE obat SET stok = GREATEST(0, stok - ?) WHERE id_obat = ?");
-                    $stmt_stok->execute([$item['jumlah'], $item['id_obat']]);
+                    if ((int)$item['stok'] < (int)$item['jumlah']) {
+                        throw new Exception("Stok {$item['nama_obat']} tidak mencukupi (tersedia {$item['stok']} {$item['satuan']}, dibutuhkan {$item['jumlah']} {$item['satuan']}).");
+                    }
+                    $stmt_stok = $pdo->prepare("UPDATE obat SET stok = stok - ? WHERE id_obat = ?");
+                    $stmt_stok->execute([(int)$item['jumlah'], (int)$item['id_obat']]);
                 }
 
                 // 3. Update status resep
@@ -83,7 +92,7 @@ render_staff_layout('Antrean Resep Farmasi', function() {
             COALESCE(p.nama_pasien, res.nama_tamu) as nama_pasien,
             p.no_rm, p.alergi_obat,
             u.nama_lengkap as nama_dokter, d.spesialisasi,
-            a.nomor_antrian, a.prioritas
+            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas
         FROM resep r
         JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
         LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
@@ -218,7 +227,8 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                                 </h3>
                                 <div class="text-muted" style="font-size:var(--text-xs);">
                                     No. RM: <strong><?= e($resep['no_rm'] ?: 'Walk-in / Tamu') ?></strong> | 
-                                    Antrean: <strong class="text-primary">#<?= e($resep['nomor_antrian']) ?></strong>
+                                    Antrean: <strong class="text-primary"><?= !empty($resep['nomor_antrian']) ? e(format_kode_antrian($resep['kode_antrian'] ?? null, (int)$resep['nomor_antrian'])) : '-' ?></strong>
+                                    <?= !empty($resep['nama_ruangan']) ? ' (' . e($resep['nama_ruangan']) . ')' : '' ?>
                                     <?php if ($resep['prioritas'] > 0): ?>
                                         <span class="badge badge-danger" style="font-size:10px;">Prioritas Tinggi</span>
                                     <?php endif; ?>
@@ -260,12 +270,25 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                                                 <td>
                                                     <strong><?= e($item['nama_obat']) ?></strong>
                                                     <div style="font-size:11px; color:var(--text-muted);">Stok: <?= (int)$item['stok'] ?> <?= e($item['satuan']) ?></div>
+                                                    <?php if (!empty($item['catatan'])): ?>
+                                                        <div style="font-size:11px; color:#B45309; background:#FEF3C7; padding:2px 6px; border-radius:4px; margin-top:4px; display:inline-block;">
+                                                            <i class="bx bx-note"></i> <?= e($item['catatan']) ?>
+                                                        </div>
+                                                    <?php endif; ?>
                                                 </td>
                                                 <td class="text-center font-bold">
                                                     <?= e($item['jumlah']) ?> <?= e($item['satuan']) ?>
                                                 </td>
                                                 <td>
-                                                    <span class="badge badge-secondary" style="font-size:11px;"><?= e($item['aturan_pakai'] ?: $item['dosis']) ?></span>
+                                                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                                                        <?php if (!empty($item['dosis'])): ?>
+                                                            <span class="badge badge-info" style="font-size:11px;"><?= e($item['dosis']) ?></span>
+                                                        <?php endif; ?>
+                                                        <span class="badge badge-secondary" style="font-size:11px;"><?= e($item['aturan_pakai'] ?: '-') ?></span>
+                                                        <?php if (!empty($item['lama_hari'])): ?>
+                                                            <span class="badge badge-mint" style="font-size:11px;">Selama <?= (int)$item['lama_hari'] ?> hari</span>
+                                                        <?php endif; ?>
+                                                    </div>
                                                 </td>
                                             </tr>
                                         <?php endforeach; ?>

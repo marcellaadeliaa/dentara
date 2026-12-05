@@ -148,6 +148,9 @@ function render_staff_layout(string $title, callable $content_callback, string $
                         <a href="<?= base_url('dokter/cetak_rekam.php') ?>" class="nav-link <?= $active_menu === 'cetak_rekam' ? 'active' : '' ?>">
                             <i class="bx bxs-printer"></i> <span>Cetak Resume Medis</span>
                         </a>
+                        <a href="<?= base_url('dokter/fee_sharing.php') ?>" class="nav-link <?= $active_menu === 'fee_sharing' ? 'active' : '' ?>">
+                            <i class="bx bxs-wallet"></i> <span>Fee Sharing Saya</span>
+                        </a>
                     </nav>
 
                 <?php elseif ($role === 'resepsionis'): ?>

@@ -27,7 +27,7 @@ $stmt = $pdo->prepare("
         COALESCE(p.nama_pasien, res.nama_tamu) as nama_pasien,
         p.no_rm, p.nik, p.tgl_lahir, p.jenis_kelamin, p.no_hp, p.alergi_obat, p.kondisi_medis,
         u.nama_lengkap as nama_dokter, d.spesialisasi, d.no_str,
-        a.nomor_antrian, a.prioritas
+        a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas
     FROM resep r
     JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
     LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
@@ -117,7 +117,10 @@ render_staff_layout('Detail Resep #' . $id_resep, function() use ($resep, $items
                     <div class="col-8"><?= hitung_usia($resep['tgl_lahir']) ?> (<?= $resep['jenis_kelamin'] === 'L' ? 'Laki-laki' : 'Perempuan' ?>)</div>
 
                     <div class="col-4 text-muted">Nomor Antrean:</div>
-                    <div class="col-8"><span class="badge badge-primary">#<?= e($resep['nomor_antrian']) ?></span></div>
+                    <div class="col-8">
+                        <span class="badge badge-primary"><?= !empty($resep['nomor_antrian']) ? e(format_kode_antrian($resep['kode_antrian'] ?? null, (int)$resep['nomor_antrian'])) : '-' ?></span>
+                        <?= !empty($resep['nama_ruangan']) ? '<span class="text-muted" style="font-size:12px; margin-left:4px;">(' . e($resep['nama_ruangan']) . ')</span>' : '' ?>
+                    </div>
 
                     <div class="col-4 text-muted">No. Kontak / WA:</div>
                     <div class="col-8"><?= e($resep['no_hp'] ?: '-') ?></div>
@@ -196,8 +199,19 @@ render_staff_layout('Detail Resep #' . $id_resep, function() use ($resep, $items
                                 </td>
                                 <td>
                                     <div class="p-2 bg-light rounded" style="font-weight:600; color:var(--text-color);">
-                                        <?= e($it['aturan_pakai'] ?: $it['dosis']) ?>
+                                        <?php if (!empty($it['dosis'])): ?>
+                                            <span class="badge badge-info" style="font-size:11px; margin-right:4px;"><?= e($it['dosis']) ?></span>
+                                        <?php endif; ?>
+                                        <?= e($it['aturan_pakai'] ?: '-') ?>
+                                        <?php if (!empty($it['lama_hari'])): ?>
+                                            <span class="badge badge-mint" style="font-size:11px; margin-left:6px;">Selama <?= (int)$it['lama_hari'] ?> hari</span>
+                                        <?php endif; ?>
                                     </div>
+                                    <?php if (!empty($it['catatan'])): ?>
+                                        <div style="font-size:12px; color:#92400E; background:#FEF3C7; padding:4px 8px; border-radius:6px; margin-top:6px;">
+                                            <i class="bx bx-note"></i> <strong>Catatan Dokter:</strong> <?= e($it['catatan']) ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

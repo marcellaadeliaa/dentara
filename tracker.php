@@ -35,9 +35,11 @@ render_public_layout('Live Queue Tracker - Pantau Antrean Realtime', function() 
             <div class="form-group mb-0">
                 <label class="form-label font-bold">Pilih Ruangan / Dokter Praktik:</label>
                 <select id="tracker-dokter" class="form-control" onchange="fetchTrackerData()">
-                    <?php foreach ($dokters as $doc): ?>
+                    <?php foreach ($dokters as $doc):
+                        $ruang_trk = resolve_info_ruang_dokter($pdo, (int)$doc['id_dokter'], date('Y-m-d'));
+                    ?>
                         <option value="<?= $doc['id_dokter'] ?>">
-                            <?= e($doc['nama_lengkap']) ?> (Spesialis <?= e($doc['spesialisasi']) ?>)
+                            <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?>) &mdash; <?= e($ruang_trk['nama_ruangan']) ?> [<?= e($ruang_trk['prefix']) ?>]
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -116,14 +118,14 @@ async function fetchTrackerData() {
         const docEl = document.getElementById('current-queue-doctor');
 
         if (data.current_call) {
-            numEl.textContent = 'A-' + String(data.current_call.nomor_antrian).padStart(3, '0');
+            numEl.textContent = data.current_call.kode_antrian_display || ('A-' + String(data.current_call.nomor_antrian).padStart(3, '0'));
             patEl.textContent = data.current_call.nama_pasien_masked || 'Pasien';
-            docEl.textContent = `${data.current_call.nama_dokter} (${data.current_call.spesialisasi})`;
+            docEl.textContent = `${data.current_call.nama_dokter} (${data.current_call.spesialisasi}) • ${data.current_call.nama_ruangan || (data.room_info ? data.room_info.nama_ruangan : 'Ruang Praktik')}`;
             numEl.style.color = 'var(--primary)';
         } else {
             numEl.textContent = '--';
             patEl.textContent = 'Belum Ada Panggilan';
-            docEl.textContent = 'Menunggu pasien berikutnya';
+            docEl.textContent = data.room_info ? `${data.room_info.nama_ruangan} (${data.room_info.prefix}-xxx) • Menunggu pasien berikutnya` : 'Menunggu pasien berikutnya';
         }
 
         // 2. Update Daftar Menunggu
@@ -137,12 +139,14 @@ async function fetchTrackerData() {
             let html = '';
             data.waiting_list.forEach((item, idx) => {
                 const isPriority = item.prioritas > 0;
+                const kodeItem = item.kode_antrian_display || ('A-' + String(item.nomor_antrian).padStart(3, '0'));
                 html += `
                     <div style="display:flex; align-items:center; justify-content:space-between; padding:10px 14px; background:var(--surface-subtle); border-radius:var(--radius-sm); border:1px solid var(--border-color);">
                         <div class="d-flex align-items-center gap-3">
                             <span style="font-family:var(--font-heading); font-size:18px; font-weight:700; color:var(--text-main);">
-                                A-${String(item.nomor_antrian).padStart(3, '0')}
+                                ${kodeItem}
                             </span>
+                            ${item.nama_ruangan ? `<span class="text-muted" style="font-size:12px;">(${item.nama_ruangan})</span>` : ''}
                             ${isPriority ? '<span class="badge badge-warning" style="font-size:10px;">Prioritas</span>' : ''}
                         </div>
                         <span class="badge badge-mint" style="font-size:11px;">Urutan ke-${idx + 1}</span>
@@ -169,13 +173,14 @@ async function fetchTrackerData() {
                         <i class="bx bx-time" style="font-size:22px;"></i>
                         <div>
                             <strong>Reservasi Ditemukan (${data.my_queue.kode_booking}):</strong> 
-                            Halo <strong>${data.my_queue.nama_pasien}</strong>, Anda belum melakukan check-in di klinik. Silakan scan QR code tiket Anda di meja resepsionis saat tiba.
+                            Halo <strong>${data.my_queue.nama_pasien}</strong>, Anda belum melakukan check-in di klinik. Silakan scan QR code tiket Anda di meja resepsionis saat tiba${data.my_queue.nama_ruangan ? ' untuk ruang <strong>' + data.my_queue.nama_ruangan + '</strong>' : ''}.
                         </div>
                     </div>
                 `;
             } else {
                 const q = data.my_queue;
                 const isNow = q.status_antrian === 'dipanggil';
+                const kodeSaya = q.kode_antrian_display || ('A-' + String(q.nomor_antrian).padStart(3, '0'));
                 myCard.innerHTML = `
                     <div class="card p-5" style="border:2px solid var(--primary); background:var(--surface);">
                         <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
@@ -184,12 +189,13 @@ async function fetchTrackerData() {
                                     ${isNow ? 'SEGERA MASUK KE RUANG DOKTER' : 'STATUS ANTREAN ANDA'}
                                 </span>
                                 <h3 style="font-size:20px; margin:0;">${q.nama_pasien}</h3>
-                                <div class="text-muted" style="font-size:13px;">Dokter: ${q.nama_dokter} &bull; Kode: <strong>${q.kode_booking}</strong></div>
+                                <div class="text-muted" style="font-size:13px;">Dokter: ${q.nama_dokter} &bull; Kode Booking: <strong>${q.kode_booking}</strong></div>
+                                ${q.nama_ruangan ? `<div style="font-size:13px; color:var(--primary); font-weight:700; margin-top:2px;"><i class="bx bx-door-open"></i> ${q.nama_ruangan}</div>` : ''}
                             </div>
                             <div class="text-center" style="background:var(--primary-100); padding:12px 24px; border-radius:var(--radius-md);">
                                 <span style="font-size:11px; text-transform:uppercase; font-weight:700; color:var(--primary-800); display:block;">Nomor Anda</span>
                                 <span style="font-family:var(--font-heading); font-size:36px; font-weight:800; color:var(--primary);">
-                                    A-${String(q.nomor_antrian).padStart(3, '0')}
+                                    ${kodeSaya}
                                 </span>
                             </div>
                         </div>

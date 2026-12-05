@@ -194,6 +194,9 @@ async function prosesVerifikasi(kode) {
                         <div style="font-weight:bold; font-size:16px;">${data.nama_pasien}</div>
                         <div style="color:var(--text-muted); font-size:13px;">No RM: ${data.no_rm || '-'}</div>
                         <div style="color:var(--accent); font-size:13px; margin-top:4px;">Dokter: ${data.nama_dokter} (${data.spesialisasi})</div>
+                        <div style="display:inline-block; background:#ECFDF5; color:#065F46; border:1px solid #A7F3D0; border-radius:6px; padding:4px 10px; font-size:13px; font-weight:700; margin-top:6px;">
+                            <i class="bx bx-door-open"></i> ${data.nama_ruangan || 'Ruang Praktik'}
+                        </div>
                         ${alergiHtml}
                     </div>
                 `,

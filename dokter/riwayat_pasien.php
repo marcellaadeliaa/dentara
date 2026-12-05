@@ -20,9 +20,11 @@ render_staff_layout('Arsip Riwayat Rekam Medis Pasien', function() use ($id_dokt
     $search = trim($_GET['q'] ?? '');
 
     $sql = "
-        SELECT rm.*, p.nama_pasien, p.no_rm, p.nik, p.tgl_lahir, p.jenis_kelamin, p.alergi_obat
+        SELECT rm.*, p.nama_pasien, p.no_rm, p.nik, p.tgl_lahir, p.jenis_kelamin, p.alergi_obat,
+               tp.rencana as rencana_kontrol, tp.tanggal_kontrol_berikut
         FROM rekam_medis rm
         JOIN pasien p ON rm.id_pasien = p.id_pasien
+        LEFT JOIN treatment_plan tp ON rm.id_rekam = tp.id_rekam
         WHERE rm.id_dokter = ?
     ";
     $params = [$id_dokter];
@@ -102,6 +104,13 @@ render_staff_layout('Arsip Riwayat Rekam Medis Pasien', function() use ($id_dokt
                         </td>
                         <td style="max-width:240px; font-size:13px; color:var(--text-muted);">
                             <?= e($r['plan'] ?: '-') ?>
+                            <?php if (!empty($r['rencana_kontrol']) || !empty($r['tanggal_kontrol_berikut'])): ?>
+                                <div style="margin-top:4px; font-size:11.5px; color:var(--primary);">
+                                    <i class="bx bx-calendar"></i>
+                                    Kontrol: <?= !empty($r['tanggal_kontrol_berikut']) ? tanggal_indo($r['tanggal_kontrol_berikut']) : 'Fleksibel' ?>
+                                    <?= !empty($r['rencana_kontrol']) ? ' — ' . e($r['rencana_kontrol']) : '' ?>
+                                </div>
+                            <?php endif; ?>
                         </td>
                         <td class="text-center">
                             <a href="<?= base_url('dokter/cetak_rekam.php?id_rekam=' . $r['id_rekam']) ?>" target="_blank" class="btn btn-secondary btn-sm no-spa">

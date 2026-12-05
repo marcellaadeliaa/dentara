@@ -95,22 +95,22 @@ Semua akun staf di bawah ini menggunakan kata sandi bawaan yang sama:
 
 | Role | Username | Nama Staff / Dokter | Keterangan Akses |
 |---|---|---|---|
-| **Admin** | `admin` | drg. Hendra Wijaya, Sp.Ort | Akses penuh seluruh sistem, tarif, laporan, dan RBAC |
-| **Dokter** | `dokter_budi` | drg. Budi Pratama, Sp.KG | Panel ruang periksa, odontogram, diagnosa SOAP & e-resep |
-| **Dokter** | `dokter_siti` | drg. Siti Rahmawati | Dokter gigi umum & anak |
-| **Dokter** | `dokter_fajar` | drg. Fajar Nugraha, Sp.BM | Spesialis bedah mulut & operasi odontektomi |
-| **Resepsionis** | `resepsionis` | Rina Permata | Konfirmasi booking, scan QR check-in, pendaftaran walk-in |
-| **Apoteker** | `apoteker` | apt. Dewi Sartika, S.Farm | Peracikan obat e-resep, manajemen stok & stock opname |
-| **Kasir** | `kasir` | Doni Kusuma | Pembayaran tagihan, buka/tutup shift kasir, kuitansi A4/thermal |
+| **Admin** | `admin` | drg. Hendra Pratama, Sp.Ort | Akses penuh seluruh sistem, tarif, laporan, dan RBAC |
+| **Dokter** | `drg_budi` | drg. Budi Santoso, Sp.KG | Spesialis Konservasi Gigi — EMR, e-resep, fee sharing pribadi |
+| **Dokter** | `drg_siti` | drg. Siti Aminah | Dokter Gigi Umum — EMR, e-resep, fee sharing pribadi |
+| **Dokter** | `drg_anita` | drg. Anita Wijaya, Sp.KGA | Spesialis Pedodonti (Gigi Anak) — EMR, e-resep, fee sharing pribadi |
+| **Resepsionis** | `resepsionis` | Maya Putri, A.Md | Konfirmasi booking, scan QR check-in, pendaftaran walk-in |
+| **Apoteker** | `apoteker` | apt. Rian Firmansyah, S.Farm | Peracikan obat e-resep, manajemen stok & stock opname |
+| **Kasir** | `kasir` | Cindy Claudia, S.Ak | Pembayaran tagihan, buka/tutup shift kasir, kuitansi A4/thermal |
 
 ### Akun Demo Pasien (Portal Pasien & PWA):
 👉 **Password:** `password123`
 
 | Email Pasien | Nama Pasien | Profil Sub-Patient Tersedia |
 |---|---|---|
-| `budi.santoso@gmail.com` | Budi Santoso | Budi Santoso (RM-2026-0001), Kevin Santoso [Anak] (RM-2026-0002) |
-| `dewi.lestari@gmail.com` | Dewi Lestari | Dewi Lestari (RM-2026-0003), Anisa [Anak] (RM-2026-0004) |
-| `ahmad.fauzi@gmail.com` | Ahmad Fauzi | Ahmad Fauzi (RM-2026-0005) |
+| `ahmad.dahlan@example.com` | Bpk. Ahmad Dahlan | Bpk. Ahmad Dahlan (RM-2026-0001), Kenzo Dahlan [Anak] (RM-2026-0002) |
+| `rara.amelia@example.com` | Ibu Rara Amelia | Ibu Rara Amelia (RM-2026-0003), Naura Zhafira [Anak] (RM-2026-0004) |
+| `dedi.mulyadi@example.com` | Bpk. Dedi Mulyadi | Bpk. Dedi Mulyadi (RM-2026-0005) |
 
 ---
 

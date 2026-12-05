@@ -73,13 +73,16 @@ render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter, $t
     ");
     $stmt->execute([$id_dokter, $tanggal]);
     $antreans = $stmt->fetchAll();
+    $ruang_dok = resolve_info_ruang_dokter($pdo, (int)$id_dokter, $tanggal);
 ?>
 <div class="fade-in">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-4 mb-6">
         <div>
             <h1 style="font-size:var(--text-2xl); margin-bottom:4px;">Antrean Pasien Ruang Praktik</h1>
             <p class="text-muted" style="margin:0;">
-                Jadwal antrean periksa <?= $is_today ? 'hari ini' : 'tanggal' ?> (<?= tanggal_indo($tanggal, true) ?>).
+                Jadwal antrean periksa <?= $is_today ? 'hari ini' : 'tanggal' ?> (<?= tanggal_indo($tanggal, true) ?>)
+                &bull; <strong><?= e($ruang_dok['nama_ruangan']) ?></strong>
+                <span class="badge badge-primary" style="font-size:11px; margin-left:4px;">Prefix: <?= e($ruang_dok['prefix']) ?></span>
             </p>
         </div>
 
@@ -122,9 +125,12 @@ render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter, $t
             <div class="card p-5 card-hover <?= $is_current ? 'border-primary' : '' ?>" 
                  style="<?= $is_current ? 'border:2px solid var(--primary); background:rgba(43,181,160,0.03);' : '' ?>">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-3">
-                    <div class="d-flex align-items-center gap-3">
+                    <div class="d-flex align-items-center gap-3 flex-wrap">
                         <span style="font-family:var(--font-heading); font-size:26px; font-weight:800; color:var(--primary);">
-                            A-<?= sprintf('%03d', $a['nomor_antrian']) ?>
+                            <?= e(format_kode_antrian($a['kode_antrian'] ?? null, (int)$a['nomor_antrian'], $ruang_dok['prefix'])) ?>
+                        </span>
+                        <span class="badge badge-secondary" style="font-size:11px;">
+                            <i class="bx bx-door-open"></i> <?= e($a['nama_ruangan'] ?: $ruang_dok['nama_ruangan']) ?>
                         </span>
                         <span class="badge <?= $badge_class ?>"><?= strtoupper($a['status']) ?></span>
                         <?php if ($a['prioritas'] > 0): ?>

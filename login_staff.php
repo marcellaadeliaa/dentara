@@ -14,6 +14,20 @@ if (!empty($_SESSION['id_pengguna']) && !empty($_SESSION['role'])) {
 }
 
 $flash = get_flash();
+
+// Ambil daftar akun staff & dokter aktif untuk panel uji coba cepat
+$staff_accounts = [];
+try {
+    $staff_accounts = $pdo->query("
+        SELECT u.username, u.nama_lengkap, u.role, d.spesialisasi
+        FROM pengguna u
+        LEFT JOIN dokter d ON u.id_pengguna = d.id_pengguna
+        WHERE u.status = 'aktif'
+        ORDER BY FIELD(u.role, 'admin', 'dokter', 'resepsionis', 'apoteker', 'kasir'), u.id_pengguna ASC
+    ")->fetchAll();
+} catch (Exception $e) {
+    $staff_accounts = [];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -96,15 +110,40 @@ $flash = get_flash();
 
                 <!-- Demo Credentials Helper -->
                 <div style="background:var(--surface-subtle); padding:14px; border-radius:var(--radius-md); margin-top:20px; font-size:12px; border:1px solid var(--border-color);">
-                    <div style="font-weight:700; color:var(--text-main); margin-bottom:4px;">
-                        <i class="bx bx-key text-primary"></i> Akun Uji Coba Cepat (Password: <code>password123</code>):
+                    <div style="font-weight:700; color:var(--text-main); margin-bottom:8px;">
+                        <i class="bx bx-key text-primary"></i> Daftar Akun Login (Password default: <code>password123</code>):
                     </div>
                     <div style="color:var(--text-muted); display:flex; flex-wrap:wrap; gap:6px;">
-                        <span class="badge badge-purple" onclick="fillStaff('admin')" style="cursor:pointer;" title="Klik untuk mengisi">admin</span>
-                        <span class="badge badge-mint" onclick="fillStaff('drg_budi')" style="cursor:pointer;" title="Klik untuk mengisi">drg_budi (Sp.KG)</span>
-                        <span class="badge badge-info" onclick="fillStaff('resepsionis')" style="cursor:pointer;" title="Klik untuk mengisi">resepsionis</span>
-                        <span class="badge badge-warning" onclick="fillStaff('apoteker')" style="cursor:pointer;" title="Klik untuk mengisi">apoteker</span>
-                        <span class="badge badge-success" onclick="fillStaff('kasir')" style="cursor:pointer;" title="Klik untuk mengisi">kasir</span>
+                        <?php if (!empty($staff_accounts)): ?>
+                            <?php foreach ($staff_accounts as $sa):
+                                $badge_cls = match($sa['role']) {
+                                    'admin'       => 'badge-purple',
+                                    'dokter'      => 'badge-mint',
+                                    'resepsionis' => 'badge-info',
+                                    'apoteker'    => 'badge-warning',
+                                    'kasir'       => 'badge-success',
+                                    default       => 'badge-secondary'
+                                };
+                                $label = $sa['role'] === 'dokter'
+                                    ? $sa['username'] . ' (' . ($sa['spesialisasi'] ?: 'Dokter') . ')'
+                                    : $sa['username'];
+                            ?>
+                                <span class="badge <?= $badge_cls ?>" onclick="fillStaff('<?= e($sa['username']) ?>')" style="cursor:pointer;" title="Klik untuk isi login <?= e($sa['nama_lengkap']) ?>">
+                                    <?= e($label) ?>
+                                </span>
+                            <?php endforeach; ?>
+                        <?php else: ?>
+                            <span class="badge badge-purple" onclick="fillStaff('admin')" style="cursor:pointer;">admin</span>
+                            <span class="badge badge-mint" onclick="fillStaff('drg_budi')" style="cursor:pointer;">drg_budi (Konservasi)</span>
+                            <span class="badge badge-mint" onclick="fillStaff('drg_siti')" style="cursor:pointer;">drg_siti (Umum)</span>
+                            <span class="badge badge-mint" onclick="fillStaff('drg_anita')" style="cursor:pointer;">drg_anita (Pedodonti)</span>
+                            <span class="badge badge-info" onclick="fillStaff('resepsionis')" style="cursor:pointer;">resepsionis</span>
+                            <span class="badge badge-warning" onclick="fillStaff('apoteker')" style="cursor:pointer;">apoteker</span>
+                            <span class="badge badge-success" onclick="fillStaff('kasir')" style="cursor:pointer;">kasir</span>
+                        <?php endif; ?>
+                    </div>
+                    <div style="font-size:11px; color:var(--text-muted); margin-top:8px;">
+                        Klik salah satu badge di atas untuk mengisi username &amp; password otomatis.
                     </div>
                 </div>
 
