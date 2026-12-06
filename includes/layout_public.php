@@ -6,6 +6,7 @@
 
 require_once __DIR__ . '/helpers.php';
 require_once __DIR__ . '/db_connect.php';
+require_once __DIR__ . '/auth.php';
 
 function render_public_layout(string $title, callable $content_callback, string $active_page = ''): void {
     global $pdo;
