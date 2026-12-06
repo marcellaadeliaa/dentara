@@ -257,6 +257,14 @@ function render_staff_layout(string $title, callable $content_callback, string $
                 </div>
             </header>
 
+            <script>
+                window.DENTARA = window.DENTARA || {};
+                window.DENTARA._pendingCleanups = window.DENTARA._pendingCleanups || [];
+                window.DENTARA.onLeave = window.DENTARA.onLeave || function(fn) {
+                    if (typeof fn === 'function') window.DENTARA._pendingCleanups.push(fn);
+                };
+            </script>
+
             <!-- CONTENT AREA (Interchangeable by SPA) -->
             <div id="content-area" class="content-wrapper fade-in">
                 <?php $content_callback(); ?>
@@ -270,7 +278,7 @@ function render_staff_layout(string $title, callable $content_callback, string $
         window.dentaraFlash = <?= json_encode($flash) ?>;
         <?php endif; ?>
     </script>
-    <script src="<?= base_url('assets/js/global.js') ?>"></script>
+    <script src="<?= base_url('assets/js/global.js?v=' . (@filemtime(__DIR__ . '/../assets/js/global.js') ?: '1.2')) ?>"></script>
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('<?= base_url('sw.js') ?>').catch(err => console.log('SW Fail', err));

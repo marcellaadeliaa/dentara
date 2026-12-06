@@ -257,7 +257,7 @@ render_staff_layout('Kirim & Blast Notifikasi Pasien', function() {
     </div>
 
     <script>
-    const templateData = <?= json_encode($templates) ?>;
+    var templateData = <?= json_encode($templates) ?>;
 
     function toggleTarget(val) {
         document.getElementById('group-single-pasien').style.display = (val === 'single') ? 'block' : 'none';

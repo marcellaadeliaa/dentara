@@ -100,11 +100,14 @@ render_public_layout('Live Queue Tracker - Pantau Antrean Realtime', function() 
 </div>
 
 <script>
-let trackerInterval = null;
+var trackerInterval = null;
 
 async function fetchTrackerData() {
-    const dokterId = document.getElementById('tracker-dokter').value;
-    const kode = document.getElementById('tracker-kode').value.trim();
+    const dokterEl = document.getElementById('tracker-dokter');
+    const kodeEl = document.getElementById('tracker-kode');
+    if (!dokterEl || !kodeEl) return;
+    const dokterId = dokterEl.value;
+    const kode = kodeEl.value.trim();
 
     try {
         const res = await fetch(`<?= base_url('api/antrian_tracker.php') ?>?dokter=${dokterId}&kode=${encodeURIComponent(kode)}`);
@@ -218,10 +221,25 @@ async function fetchTrackerData() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+function initTrackerPolling() {
     fetchTrackerData();
+    if (trackerInterval) clearInterval(trackerInterval);
     trackerInterval = setInterval(fetchTrackerData, 6000); // Polling setiap 6 detik
-});
+    if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+        DENTARA.onLeave(function() {
+            if (trackerInterval) {
+                clearInterval(trackerInterval);
+                trackerInterval = null;
+            }
+        });
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initTrackerPolling, { once: true });
+} else {
+    initTrackerPolling();
+}
 </script>
 <?php
 }, 'tracker');

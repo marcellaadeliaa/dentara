@@ -87,27 +87,53 @@ render_staff_layout('Check-In Pasien & Scan QR', function() {
 <!-- jsQR Library 1.4.0 CDN -->
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script>
-let video = document.getElementById('qr-video');
-let canvasElement = document.getElementById('qr-canvas');
-let canvas = canvasElement.getContext('2d');
-let currentStream = null;
-let currentFacingMode = 'environment'; // Kamera belakang
-let isProcessing = false;
+var video = document.getElementById('qr-video');
+var canvasElement = document.getElementById('qr-canvas');
+var canvas = canvasElement ? canvasElement.getContext('2d') : null;
+var currentStream = null;
+var currentFacingMode = 'environment'; // Kamera belakang
+var isProcessing = false;
+var scannerRafId = null;
+var scannerActive = true;
+
+function stopScanner() {
+    scannerActive = false;
+    if (scannerRafId) {
+        cancelAnimationFrame(scannerRafId);
+        scannerRafId = null;
+    }
+    if (currentStream) {
+        currentStream.getTracks().forEach(track => track.stop());
+        currentStream = null;
+    }
+}
 
 function startCamera() {
+    video = document.getElementById('qr-video');
+    canvasElement = document.getElementById('qr-canvas');
+    canvas = canvasElement ? canvasElement.getContext('2d') : null;
+    if (!video || !canvas) return;
+    scannerActive = true;
+
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         navigator.mediaDevices.getUserMedia({ 
             video: { facingMode: currentFacingMode } 
         }).then(function(stream) {
+            if (!scannerActive || !document.getElementById('qr-video')) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
             currentStream = stream;
             video.srcObject = stream;
             video.setAttribute('playsinline', true);
             video.play();
-            requestAnimationFrame(tick);
-            document.getElementById('scanner-status').textContent = 'Kamera Aktif • Arahkan QR';
+            scannerRafId = requestAnimationFrame(tick);
+            const statusEl = document.getElementById('scanner-status');
+            if (statusEl) statusEl.textContent = 'Kamera Aktif • Arahkan QR';
         }).catch(function(err) {
             console.error('Kamera error:', err);
-            document.getElementById('scanner-status').textContent = 'Kamera tidak dapat diakses';
+            const statusEl = document.getElementById('scanner-status');
+            if (statusEl) statusEl.textContent = 'Kamera tidak dapat diakses';
         });
     }
 }
@@ -115,6 +141,7 @@ function startCamera() {
 function restartScanner() {
     if (currentStream) {
         currentStream.getTracks().forEach(track => track.stop());
+        currentStream = null;
     }
     isProcessing = false;
     startCamera();
@@ -126,7 +153,10 @@ function toggleCameraFacing() {
 }
 
 function tick() {
-    if (video.readyState === video.HAVE_ENOUGH_DATA && !isProcessing) {
+    if (!scannerActive || !video || !document.getElementById('qr-video')) {
+        return;
+    }
+    if (video.readyState === video.HAVE_ENOUGH_DATA && !isProcessing && typeof jsQR === 'function') {
         canvasElement.height = video.videoHeight;
         canvasElement.width = video.videoWidth;
         canvas.drawImage(video, 0, 0, canvasElement.width, canvasElement.height);
@@ -147,8 +177,8 @@ function tick() {
             return;
         }
     }
-    if (!isProcessing) {
-        requestAnimationFrame(tick);
+    if (scannerActive && !isProcessing) {
+        scannerRafId = requestAnimationFrame(tick);
     }
 }
 
@@ -227,9 +257,18 @@ async function prosesVerifikasi(kode) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+function initCheckinScanner() {
     startCamera();
-});
+    if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+        DENTARA.onLeave(stopScanner);
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initCheckinScanner, { once: true });
+} else {
+    initCheckinScanner();
+}
 </script>
 <?php
 }, 'checkin');

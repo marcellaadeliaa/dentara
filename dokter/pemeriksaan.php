@@ -753,10 +753,10 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
 
 <script src="<?= base_url('assets/js/odontogram.js') ?>"></script>
 <script>
-const MASTER_OBAT = <?= json_encode($master_obat) ?>;
-const BIAYA_DASAR_KLINIK = <?= (float)($klinik_cfg['biaya_konsultasi'] ?? 50000) + (float)($klinik_cfg['biaya_admin'] ?? 15000) ?>;
-const ID_DOKTER_REKAM = <?= (int)$id_dokter_rekam ?>;
-let tpJadwalValid = true;
+var MASTER_OBAT = <?= json_encode($master_obat) ?>;
+var BIAYA_DASAR_KLINIK = <?= (float)($klinik_cfg['biaya_konsultasi'] ?? 50000) + (float)($klinik_cfg['biaya_admin'] ?? 15000) ?>;
+var ID_DOKTER_REKAM = <?= (int)$id_dokter_rekam ?>;
+var tpJadwalValid = true;
 
 function toggleAutoBookKontrol() {
     const chk = document.getElementById('tp-auto-book');
@@ -808,9 +808,11 @@ async function cekJadwalKontrolDokter() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+function initPemeriksaanPage() {
     // Inisialisasi Odontogram
-    Odontogram.init('interactive-odontogram-box', <?= json_encode($existing_odonto) ?>);
+    if (window.Odontogram && document.getElementById('interactive-odontogram-box')) {
+        Odontogram.init('interactive-odontogram-box', <?= json_encode($existing_odonto) ?>);
+    }
 
     // Load ICD-10 datalist
     fetch('<?= base_url('api/icd10_search.php') ?>')
@@ -819,6 +821,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (res.status) {
                 const dl = document.getElementById('icd10-list');
                 if (!dl) return;
+                dl.innerHTML = '';
                 res.data.forEach(d => {
                     const opt = document.createElement('option');
                     opt.value = d.kode;
@@ -861,7 +864,13 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     hitungSummaryBiaya();
-});
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initPemeriksaanPage, { once: true });
+} else {
+    initPemeriksaanPage();
+}
 
 function tambahBarisIcd10() {
     const container = document.getElementById('icd10-container');

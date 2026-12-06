@@ -13,6 +13,7 @@ html {
   font-size: 16px;
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -336,18 +337,47 @@ ul, ol {
 .p-5 { padding: var(--space-5); }
 .p-6 { padding: var(--space-6); }
 
-/* Animation Utility */
+/* Animation Utility & Smooth SPA Transitions */
 .fade-in {
-  animation: fadeIn 0.3s ease-in-out;
+  animation: fadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0.92; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+#content-area {
+  transition: opacity 150ms ease;
+}
+#content-area.spa-is-loading {
+  opacity: 0.72;
+  pointer-events: none;
+}
+#content-area.spa-enter {
+  animation: spaContentEnter 0.19s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+@keyframes spaContentEnter {
+  from { opacity: 0.86; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 /* Accessibility Focus Ring */
+:focus:not(:focus-visible) {
+  outline: none;
+}
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+.nav-link:focus-visible,
+.patient-nav-item:focus-visible,
+.bottom-nav-link:focus-visible,
+.nav-link-public:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.patient-nav-item {
+  white-space: nowrap;
 }
 

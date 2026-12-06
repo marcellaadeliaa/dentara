@@ -102,6 +102,14 @@ function render_public_layout(string $title, callable $content_callback, string 
         </div>
     </header>
 
+    <script>
+        window.DENTARA = window.DENTARA || {};
+        window.DENTARA._pendingCleanups = window.DENTARA._pendingCleanups || [];
+        window.DENTARA.onLeave = window.DENTARA.onLeave || function(fn) {
+            if (typeof fn === 'function') window.DENTARA._pendingCleanups.push(fn);
+        };
+    </script>
+
     <!-- CONTENT AREA -->
     <main id="content-area" class="fade-in">
         <?php $content_callback(); ?>
@@ -195,7 +203,7 @@ function render_public_layout(string $title, callable $content_callback, string 
             }
         });
     </script>
-    <script src="<?= base_url('assets/js/global.js') ?>"></script>
+    <script src="<?= base_url('assets/js/global.js?v=' . (@filemtime(__DIR__ . '/../assets/js/global.js') ?: '1.2')) ?>"></script>
     <script>
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('<?= base_url('sw.js') ?>').catch(err => console.log('SW Fail', err));

@@ -365,11 +365,19 @@ function toggleFaq(card) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-    DENTARA.countUp(document.getElementById('stat-kunjungan'), 1250, 1500);
-    DENTARA.countUp(document.getElementById('stat-dokter'), 8, 1000);
-    DENTARA.countUp(document.getElementById('stat-tahun'), 6, 800);
-});
+function initLandingStats() {
+    if (window.DENTARA && typeof DENTARA.countUp === 'function') {
+        DENTARA.countUp(document.getElementById('stat-kunjungan'), 1250, 1500);
+        DENTARA.countUp(document.getElementById('stat-dokter'), 8, 1000);
+        DENTARA.countUp(document.getElementById('stat-tahun'), 6, 800);
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initLandingStats, { once: true });
+} else {
+    initLandingStats();
+}
 </script>
 <?php
 }, 'beranda');

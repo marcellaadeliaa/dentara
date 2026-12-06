@@ -251,7 +251,7 @@ function flipGachaCard(container) {
     inner.classList.toggle('is-flipped');
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+function initGamifikasiConfetti() {
     <?php if ($newly_won_card): ?>
         if (typeof confetti === 'function') {
             confetti({
@@ -261,7 +261,13 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         }
     <?php endif; ?>
-});
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initGamifikasiConfetti, { once: true });
+} else {
+    initGamifikasiConfetti();
+}
 </script>
 <?php
 }, 'gamifikasi');

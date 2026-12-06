@@ -123,6 +123,7 @@ function triggerAntrianAction(type, idAntrian) {
 }
 
 async function refreshAntrianDashboard() {
+    if (!document.querySelector('[id^="calling-num-"]')) return;
     try {
         const res = await fetch('<?= base_url('api/antrian_status.php') ?>');
         const json = await res.json();
@@ -138,7 +139,7 @@ async function refreshAntrianDashboard() {
 
             if (countBadge) countBadge.textContent = `${item.total_menunggu} Menunggu`;
 
-            if (item.current) {
+            if (item.current && callNum && callPat && callAct) {
                 const c = item.current;
                 callNum.textContent = c.kode_antrian_display || ('A-' + String(c.nomor_antrian).padStart(3, '0'));
                 callPat.innerHTML = `
@@ -157,7 +158,7 @@ async function refreshAntrianDashboard() {
                         </button>
                     </div>
                 `;
-            } else {
+            } else if (callNum && callPat && callAct) {
                 callNum.textContent = '--';
                 callPat.textContent = 'Belum Ada Pasien';
                 callAct.style.display = 'none';
@@ -198,10 +199,27 @@ async function refreshAntrianDashboard() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+var antrianPollTimer = null;
+
+function initAntrianDashboard() {
     refreshAntrianDashboard();
-    setInterval(refreshAntrianDashboard, 5000); // Polling setiap 5 detik
-});
+    if (antrianPollTimer) clearInterval(antrianPollTimer);
+    antrianPollTimer = setInterval(refreshAntrianDashboard, 5000); // Polling setiap 5 detik
+    if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+        DENTARA.onLeave(function() {
+            if (antrianPollTimer) {
+                clearInterval(antrianPollTimer);
+                antrianPollTimer = null;
+            }
+        });
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAntrianDashboard, { once: true });
+} else {
+    initAntrianDashboard();
+}
 </script>
 <?php
 }, 'antrian');

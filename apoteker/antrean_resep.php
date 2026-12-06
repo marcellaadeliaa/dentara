@@ -402,24 +402,50 @@ render_staff_layout('Antrean Resep Farmasi', function() {
     }
 
     // Auto-polling antrean resep baru setiap 8 detik
-    let lastActiveCount = <?= $count_antre + $count_proses ?>;
-    setInterval(() => {
+    var lastActiveCount = <?= $count_antre + $count_proses ?>;
+    if (window.antreanResepTimer) {
+        clearInterval(window.antreanResepTimer);
+        window.antreanResepTimer = null;
+    }
+    var antreanResepTimer = setInterval(() => {
+        if (!document.getElementById('modal-kembalikan')) {
+            if (antreanResepTimer) {
+                clearInterval(antreanResepTimer);
+                antreanResepTimer = null;
+            }
+            return;
+        }
         fetch('<?= base_url('api/resep_antrian.php') ?>')
             .then(res => res.json())
             .then(res => {
-                if (res.status === 'success') {
+                if (res.status === 'success' && document.getElementById('modal-kembalikan')) {
                     const currentActive = res.counts.total_antrean + res.counts.total_disiapkan;
                     if (currentActive > lastActiveCount) {
                         // Resep baru masuk! Putar bunyi notifikasi atau beri toast
-                        DENTARA.showToast('info', 'Resep Baru Masuk dari Dokter!');
+                        DENTARA.toast('info', 'Resep Baru Masuk dari Dokter!');
                         setTimeout(() => {
-                            window.location.reload();
+                            if (window.DENTARA && typeof DENTARA.loadPage === 'function') {
+                                DENTARA.loadPage(window.location.href, false);
+                            } else {
+                                window.location.reload();
+                            }
                         }, 1200);
                     }
                 }
             })
             .catch(err => console.error('Polling error', err));
     }, 8000);
+    window.antreanResepTimer = antreanResepTimer;
+
+    if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+        DENTARA.onLeave(function() {
+            if (antreanResepTimer) {
+                clearInterval(antreanResepTimer);
+                antreanResepTimer = null;
+                window.antreanResepTimer = null;
+            }
+        });
+    }
     </script>
     <?php
 }, 'antrean_resep');

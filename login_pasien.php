@@ -237,7 +237,7 @@ $flash = get_flash();
             }
         }
     </script>
-    <script src="<?= base_url('assets/js/global.js') ?>"></script>
+    <script src="<?= base_url('assets/js/global.js?v=' . (@filemtime(__DIR__ . '/assets/js/global.js') ?: '1.2')) ?>"></script>
 </body>
 </html>
 

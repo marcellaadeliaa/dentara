@@ -3,7 +3,7 @@
  * File: sw.js
  */
 
-const CACHE_NAME = 'dentara-static-v1';
+const CACHE_NAME = 'dentara-static-v2';
 const STATIC_ASSETS = [
   'assets/css/design_tokens.css',
   'assets/css/components.css',
@@ -54,11 +54,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const isStaticAsset = /\.(css|js|svg|png|jpg|jpeg|webp|ico|woff2?|ttf)$/i.test(url.pathname) ||
+    url.pathname.endsWith('/offline.html') ||
+    url.pathname.endsWith('/manifest.json');
+
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
-        // Cache copy dari asset statis
-        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+        // Hanya cache file aset statis, jangan cache halaman HTML/PHP dinamis
+        if (isStaticAsset && networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, responseToCache);
@@ -73,7 +77,8 @@ self.addEventListener('fetch', (event) => {
             return cachedResponse;
           }
           // Jika request halaman HTML, berikan offline.html
-          if (event.request.headers.get('accept').includes('text/html')) {
+          const accept = event.request.headers.get('accept') || '';
+          if (event.request.mode === 'navigate' || accept.includes('text/html')) {
             return caches.match('offline.html');
           }
         });

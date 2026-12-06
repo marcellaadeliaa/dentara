@@ -398,15 +398,26 @@ render_staff_layout('Dashboard Analitik & Manajemen', function() {
             }
         }
 
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initDashboardCharts);
-        } else {
-            setTimeout(initDashboardCharts, 50);
+        function destroyDashboardCharts() {
+            if (typeof Chart === 'undefined') return;
+            ['chartPendapatan', 'chartTopLayanan'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) {
+                    const inst = Chart.getChart(el);
+                    if (inst) inst.destroy();
+                }
+            });
         }
 
-        document.addEventListener('dentara:page-loaded', function() {
-            setTimeout(initDashboardCharts, 50);
-        });
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initDashboardCharts, { once: true });
+        } else {
+            requestAnimationFrame(initDashboardCharts);
+        }
+
+        if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+            DENTARA.onLeave(destroyDashboardCharts);
+        }
     })();
     </script>
     <?php

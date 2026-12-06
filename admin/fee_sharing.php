@@ -844,8 +844,8 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
 
     <!-- SCRIPT CETAK KONTROL DEDIKASI -->
     <script>
-    const REKAP_FEE_DATA = <?= json_encode($rekap_fee) ?>;
-    let activeDoctorData = null;
+    var REKAP_FEE_DATA = <?= json_encode($rekap_fee) ?>;
+    var activeDoctorData = null;
 
     function escHtml(str) {
         return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));

@@ -176,7 +176,7 @@ try {
             document.getElementById('staff-password').value = 'password123';
         }
     </script>
-    <script src="<?= base_url('assets/js/global.js') ?>"></script>
+    <script src="<?= base_url('assets/js/global.js?v=' . (@filemtime(__DIR__ . '/assets/js/global.js') ?: '1.2')) ?>"></script>
 </body>
 </html>
 

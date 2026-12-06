@@ -284,9 +284,11 @@ async function cekKuotaJadwal() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', cekKuotaJadwal, { once: true });
+} else {
     cekKuotaJadwal();
-});
+}
 </script>
 <?php
 }, 'booking');

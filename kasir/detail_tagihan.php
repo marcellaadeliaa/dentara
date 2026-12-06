@@ -314,8 +314,8 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
     </div>
 
     <script>
-    let rawTotal = parseFloat(document.getElementById('raw-total').value) || 0;
-    let harusBayar = rawTotal;
+    var rawTotal = parseFloat(document.getElementById('raw-total').value) || 0;
+    var harusBayar = rawTotal;
 
     function formatRupiah(num) {
         return 'Rp ' + Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");

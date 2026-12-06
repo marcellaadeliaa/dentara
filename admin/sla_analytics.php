@@ -252,15 +252,24 @@ render_staff_layout('SLA Analytics & Waktu Pelayanan', function() {
             }
         }
 
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initSlaChart);
-        } else {
-            setTimeout(initSlaChart, 50);
+        function destroySlaChart() {
+            if (typeof Chart === 'undefined') return;
+            const ctx = document.getElementById('chartSla');
+            if (ctx) {
+                const existing = Chart.getChart(ctx);
+                if (existing) existing.destroy();
+            }
         }
 
-        document.addEventListener('dentara:page-loaded', function() {
-            setTimeout(initSlaChart, 50);
-        });
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initSlaChart, { once: true });
+        } else {
+            requestAnimationFrame(initSlaChart);
+        }
+
+        if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+            DENTARA.onLeave(destroySlaChart);
+        }
     })();
     </script>
     <?php

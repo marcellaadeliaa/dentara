@@ -275,7 +275,7 @@ render_staff_layout('Stock Opname Farmasi', function() {
     </div>
 
     <script>
-    let opnameIndex = 0;
+    var opnameIndex = 0;
 
     function bukaModalFormOpname() {
         document.getElementById('modal-opname').style.display = 'flex';

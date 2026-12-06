@@ -279,7 +279,11 @@ function testConfetti() {
     DENTARA.alert('success', 'Selamat, Kamu Hebat!', 'Pemeriksaan gigi selesai tanpa menangis! Kamu mendapatkan <strong>100 Poin Denta</strong> dan 1 Kartu Spesial.');
 }
 
-document.addEventListener('DOMContentLoaded', demoCountUp);
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', demoCountUp, { once: true });
+} else {
+    demoCountUp();
+}
 </script>
 <?php
 }, 'styleguide');

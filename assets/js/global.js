@@ -69,6 +69,7 @@ window.DENTARA = window.DENTARA || {};
       text: message
     });
   };
+  DENTARA.showToast = DENTARA.toast;
 
   DENTARA.alert = function(type, title, text = '') {
     if (typeof Swal === 'undefined') {
@@ -177,8 +178,157 @@ window.DENTARA = window.DENTARA || {};
   };
 
   // ====================================================================
-  // 6. SPA INTERCEPTOR & CONTENT SWAP
+  // 6. SPA INTERCEPTOR, LIFECYCLE & SMOOTH CONTENT SWAP
   // ====================================================================
+  const loadedExternalScripts = new Set();
+  const pageCleanups = Array.isArray(window.DENTARA._pendingCleanups)
+    ? window.DENTARA._pendingCleanups.splice(0)
+    : [];
+  let currentAbortController = null;
+  let navigationToken = 0;
+  let loadingDelayTimer = null;
+  let enterAnimTimer = null;
+  let appInitialized = false;
+
+  DENTARA.onLeave = function(fn) {
+    if (typeof fn === 'function') {
+      pageCleanups.push(fn);
+    }
+  };
+
+  DENTARA._runCleanups = function() {
+    while (pageCleanups.length > 0) {
+      const fn = pageCleanups.pop();
+      try {
+        fn();
+      } catch (err) {
+        console.warn('SPA cleanup error:', err);
+      }
+    }
+  };
+
+  function getLayoutShellType(doc) {
+    if (doc.querySelector('.staff-sidebar')) return 'staff';
+    if (doc.querySelector('.patient-navbar')) return 'pasien';
+    if (doc.querySelector('.public-navbar')) return 'public';
+    return 'unknown';
+  }
+
+  function registerInitialExternalScripts() {
+    document.querySelectorAll('script[src]').forEach(s => {
+      try {
+        loadedExternalScripts.add(new URL(s.src, window.location.origin).href);
+      } catch (_) {}
+    });
+  }
+
+  function loadExternalScript(srcAttr, attributes) {
+    const absUrl = new URL(srcAttr, window.location.origin).href;
+    if (loadedExternalScripts.has(absUrl)) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const s = document.createElement('script');
+      attributes.forEach(attr => s.setAttribute(attr.name, attr.value));
+      s.src = absUrl;
+      s.onload = () => {
+        loadedExternalScripts.add(absUrl);
+        resolve();
+      };
+      s.onerror = () => {
+        console.warn('SPA external script failed to load:', absUrl);
+        resolve();
+      };
+      document.head.appendChild(s);
+    });
+  }
+
+  async function executeScripts(container) {
+    const scripts = Array.from(container.querySelectorAll('script'));
+    for (const oldScript of scripts) {
+      const srcAttr = oldScript.getAttribute('src');
+      const attrs = Array.from(oldScript.attributes);
+      if (srcAttr) {
+        await loadExternalScript(srcAttr, attrs);
+        continue;
+      }
+
+      const code = (oldScript.textContent || '').trim();
+      if (!code) continue;
+
+      const newScript = document.createElement('script');
+      attrs.forEach(attr => newScript.setAttribute(attr.name, attr.value));
+      newScript.textContent = code;
+      try {
+        document.body.appendChild(newScript);
+      } catch (err) {
+        console.error('SPA inline script error:', err);
+      } finally {
+        if (newScript.parentNode) {
+          newScript.parentNode.removeChild(newScript);
+        }
+      }
+    }
+  }
+
+  function getNavLinkGroupKey(el, absHref) {
+    const group = el.classList.contains('bottom-nav-link') ? 'bottom' : 'main';
+    return `${group}|${absHref}`;
+  }
+
+  function syncNavigationState(doc, url) {
+    const selector = '.nav-link, .patient-nav-item, .bottom-nav-link, .nav-link-public';
+    const currentLinks = Array.from(document.querySelectorAll(selector));
+    const fetchedLinks = Array.from(doc.querySelectorAll(selector));
+
+    if (fetchedLinks.length > 0) {
+      const activeTargets = new Set();
+      const fetchedByKey = new Map();
+
+      fetchedLinks.forEach(fl => {
+        const href = fl.getAttribute('href');
+        if (!href) return;
+        let absHref = href;
+        try {
+          absHref = new URL(href, window.location.origin).href;
+        } catch (_) {}
+        const key = getNavLinkGroupKey(fl, absHref);
+        if (fl.classList.contains('active')) {
+          activeTargets.add(key);
+        }
+        fetchedByKey.set(key, fl);
+      });
+
+      currentLinks.forEach(cl => {
+        const href = cl.getAttribute('href');
+        if (!href) return;
+        let absHref = href;
+        try {
+          absHref = new URL(href, window.location.origin).href;
+        } catch (_) {}
+        const key = getNavLinkGroupKey(cl, absHref);
+
+        cl.classList.toggle('active', activeTargets.has(key));
+
+        const matchedFetched = fetchedByKey.get(key);
+        if (matchedFetched) {
+          const curBadge = cl.querySelector('.nav-badge, .badge');
+          const newBadge = matchedFetched.querySelector('.nav-badge, .badge');
+          if (newBadge && !curBadge) {
+            cl.appendChild(newBadge.cloneNode(true));
+          } else if (!newBadge && curBadge) {
+            curBadge.remove();
+          } else if (newBadge && curBadge) {
+            curBadge.textContent = newBadge.textContent;
+          }
+        }
+      });
+      return;
+    }
+
+    DENTARA.updateActiveNavLink(url);
+  }
+
   DENTARA.loadPage = async function(url, pushState = true) {
     const contentArea = document.getElementById('content-area');
     if (!contentArea) {
@@ -186,12 +336,39 @@ window.DENTARA = window.DENTARA || {};
       return;
     }
 
+    let targetUrl;
+    try {
+      targetUrl = new URL(url, window.location.origin);
+    } catch (_) {
+      window.location.href = url;
+      return;
+    }
+
+    const myToken = ++navigationToken;
+    if (currentAbortController) {
+      currentAbortController.abort();
+    }
+    clearTimeout(loadingDelayTimer);
+    clearTimeout(enterAnimTimer);
+    currentAbortController = new AbortController();
+
     ProgressBar.start();
 
+    // Only apply subtle dimming if response takes noticeable time (>100ms)
+    // so fast transitions have zero white flash or blank screen.
+    loadingDelayTimer = setTimeout(() => {
+      if (myToken === navigationToken) {
+        contentArea.classList.add('spa-is-loading');
+      }
+    }, 100);
+
     try {
-      const response = await fetch(url, {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+      const response = await fetch(targetUrl.href, {
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        signal: currentAbortController.signal
       });
+
+      if (myToken !== navigationToken) return;
 
       if (!response.ok) {
         throw new Error('HTTP ' + response.status);
@@ -199,109 +376,150 @@ window.DENTARA = window.DENTARA || {};
 
       ProgressBar.advance();
       const htmlText = await response.text();
+      if (myToken !== navigationToken) return;
+
       const parser = new DOMParser();
       const doc = parser.parseFromString(htmlText, 'text/html');
 
       const newContent = doc.getElementById('content-area');
-      if (!newContent) {
-        // Fallback full reload jika halaman tidak punya #content-area
-        window.location.href = url;
+      const currentShell = getLayoutShellType(document);
+      const nextShell = getLayoutShellType(doc);
+      if (!newContent || currentShell !== nextShell) {
+        window.location.href = response.url || targetUrl.href;
         return;
       }
 
-      // Update Page Title
-      if (doc.title) {
-        document.title = doc.title;
-      }
+      const finalUrl = response.url || targetUrl.href;
 
-      // Update Topbar Title jika ada (Portal Staff)
-      const currentTopbarTitle = document.querySelector('.staff-topbar h2');
-      const newTopbarTitle = doc.querySelector('.staff-topbar h2');
-      if (currentTopbarTitle && newTopbarTitle) {
-        currentTopbarTitle.innerHTML = newTopbarTitle.innerHTML;
-      }
+      // Clean up timers, listeners, or media streams registered by the outgoing page
+      DENTARA._runCleanups();
 
-      // Swap Content with fade effect
-      contentArea.style.opacity = '0';
-      setTimeout(() => {
-        contentArea.innerHTML = newContent.innerHTML;
+      clearTimeout(loadingDelayTimer);
+      try {
+        contentArea.classList.remove('spa-is-loading', 'fade-in', 'spa-enter');
         contentArea.style.opacity = '1';
 
-        // Update active menu link
-        DENTARA.updateActiveNavLink(url);
-
-        // Run embedded scripts
-        newContent.querySelectorAll('script').forEach(oldScript => {
-          const newScript = document.createElement('script');
-          Array.from(oldScript.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value));
-          newScript.appendChild(document.createTextNode(oldScript.innerHTML));
-          document.body.appendChild(newScript).parentNode.removeChild(newScript);
-        });
-
-        // Trigger Event
-        document.dispatchEvent(new CustomEvent('dentara:page-loaded', { detail: { url } }));
-        document.dispatchEvent(new Event('DOMContentLoaded'));
-        ProgressBar.finish();
-
-        if (pushState) {
-          window.history.pushState({ url }, doc.title, url);
+        if (doc.title) {
+          document.title = doc.title;
         }
 
-        // Close sidebar if on mobile
-        DENTARA.closeSidebar();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }, 150);
+        const currentTopbarTitle = document.querySelector('.staff-topbar h2');
+        const newTopbarTitle = doc.querySelector('.staff-topbar h2');
+        if (currentTopbarTitle && newTopbarTitle) {
+          currentTopbarTitle.innerHTML = newTopbarTitle.innerHTML;
+        }
 
+        syncNavigationState(doc, finalUrl);
+
+        // Swap DOM cleanly at top of viewport without smooth-scroll lag
+        try {
+          window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+        } catch (_) {
+          window.scrollTo(0, 0);
+        }
+        contentArea.innerHTML = newContent.innerHTML;
+        void contentArea.offsetWidth;
+        contentArea.classList.add('spa-enter');
+        enterAnimTimer = setTimeout(() => {
+          contentArea.classList.remove('spa-enter');
+        }, 220);
+
+        if (pushState) {
+          window.history.pushState({ url: finalUrl }, doc.title || document.title, finalUrl);
+        } else {
+          window.history.replaceState({ url: finalUrl }, doc.title || document.title, finalUrl);
+        }
+
+        // Prevent mouse-clicked sidebar/nav links from showing persistent focus ring
+        if (document.activeElement && document.activeElement.closest('.staff-sidebar, .patient-navbar, .bottom-nav, .public-navbar')) {
+          document.activeElement.blur();
+        }
+
+        DENTARA.closeSidebar();
+
+        await executeScripts(newContent);
+        if (myToken !== navigationToken) return;
+
+        document.dispatchEvent(new CustomEvent('dentara:page-loaded', { detail: { url: finalUrl } }));
+      } finally {
+        contentArea.classList.remove('spa-is-loading');
+        contentArea.style.opacity = '1';
+        ProgressBar.finish();
+      }
     } catch (err) {
+      clearTimeout(loadingDelayTimer);
+      contentArea.classList.remove('spa-is-loading');
+      contentArea.style.opacity = '1';
+      if (err && err.name === 'AbortError') {
+        return;
+      }
       console.warn('SPA Navigation failed, falling back to full reload:', err);
       ProgressBar.finish();
-      window.location.href = url;
+      window.location.href = targetUrl.href;
     }
   };
 
   DENTARA.updateActiveNavLink = function(url) {
-    const links = document.querySelectorAll('.nav-link, .patient-nav-item, .bottom-nav-link');
+    const links = document.querySelectorAll('.nav-link, .patient-nav-item, .bottom-nav-link, .nav-link-public');
     const path = new URL(url, window.location.origin).pathname;
     links.forEach(link => {
-      const linkPath = new URL(link.href, window.location.origin).pathname;
-      if (linkPath === path) {
-        link.classList.add('active');
-      } else {
-        link.classList.remove('active');
-      }
+      try {
+        const linkPath = new URL(link.href, window.location.origin).pathname;
+        link.classList.toggle('active', linkPath === path);
+      } catch (_) {}
     });
   };
 
   // ====================================================================
-  // 7. EVENT LISTENERS SETUP
+  // 7. ONE-TIME EVENT LISTENERS SETUP
   // ====================================================================
-  document.addEventListener('DOMContentLoaded', function() {
+  function initApp() {
+    if (appInitialized) return;
+    appInitialized = true;
+
+    registerInitialExternalScripts();
     DENTARA.initDarkMode();
+
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState({ url: window.location.href }, document.title, window.location.href);
+    }
 
     // Intercept clicks on internal links
     document.body.addEventListener('click', function(e) {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return;
+      }
+
       const link = e.target.closest('a');
       if (!link) return;
 
       const href = link.getAttribute('href');
       // Lewatkan jika link luar, link aksi, atau download
-      if (!href || href.startsWith('#') || href.startsWith('javascript:') || 
+      if (!href || href.startsWith('#') || href.startsWith('javascript:') ||
           href.startsWith('tel:') || href.startsWith('mailto:') ||
-          link.getAttribute('target') === '_blank' || 
-          link.hasAttribute('download') || 
+          link.getAttribute('target') === '_blank' ||
+          link.hasAttribute('download') ||
           link.classList.contains('no-spa')) {
         return;
       }
 
-      // Cek apakah domain internal
-      const targetUrl = new URL(link.href, window.location.origin);
+      let targetUrl;
+      try {
+        targetUrl = new URL(link.href, window.location.origin);
+      } catch (_) {
+        return;
+      }
+
       if (targetUrl.origin === window.location.origin) {
-        // Jangan intercept logout atau print kuitansi langsung
-        if (targetUrl.pathname.includes('logout.php') || targetUrl.pathname.includes('kuitansi.php')) {
+        // Jangan intercept logout, print langsung, atau halaman auth terpisah
+        if (targetUrl.pathname.includes('logout.php') ||
+            targetUrl.pathname.includes('kuitansi.php') ||
+            targetUrl.pathname.includes('login_staff.php') ||
+            targetUrl.pathname.includes('login_pasien.php')) {
           return;
         }
         e.preventDefault();
-        DENTARA.loadPage(link.href, true);
+        DENTARA.loadPage(targetUrl.href, true);
       }
     });
 
@@ -314,11 +532,19 @@ window.DENTARA = window.DENTARA || {};
       }
     });
 
-    // Check PHP Flash Message from session
+    // Check PHP Flash Message from session (show once only)
     if (window.dentaraFlash && window.dentaraFlash.type) {
-      DENTARA.toast(window.dentaraFlash.type, window.dentaraFlash.title, window.dentaraFlash.message);
+      const flash = window.dentaraFlash;
+      window.dentaraFlash = null;
+      DENTARA.toast(flash.type, flash.title, flash.message);
     }
-  });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initApp, { once: true });
+  } else {
+    initApp();
+  }
 
 })();
 
