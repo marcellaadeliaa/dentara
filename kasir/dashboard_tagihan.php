@@ -14,8 +14,13 @@ require_role(['kasir', 'admin']);
 render_staff_layout('Kasir & Tagihan Pasien', function() {
     global $pdo;
 
+    $today = date('Y-m-d');
     $q = trim($_GET['q'] ?? '');
     $status_filter = trim($_GET['status'] ?? 'belum_bayar');
+    $tanggal_req = trim($_GET['tanggal'] ?? $today);
+    $show_all_dates = ($tanggal_req === 'all' || $tanggal_req === '');
+    $tanggal = (!$show_all_dates && preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_req)) ? $tanggal_req : ($show_all_dates ? '' : $today);
+    $is_today = ($tanggal === $today);
 
     // Cek shift kasir aktif
     $id_kasir = current_user()['id_pengguna'] ?? 0;
@@ -48,6 +53,11 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
         $params[] = $status_filter;
     }
 
+    if ($tanggal !== '') {
+        $sql .= " AND DATE(COALESCE(pem.tanggal_bayar, t.created_at)) = ?";
+        $params[] = $tanggal;
+    }
+
     if ($q !== '') {
         $sql .= " AND (p.nama_pasien LIKE ? OR r.nama_tamu LIKE ? OR p.no_rm LIKE ? OR pem.no_kuitansi LIKE ?)";
         $params[] = "%$q%";
@@ -63,7 +73,6 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
     $tagihans = $stmt->fetchAll();
 
     // Statistik Hari Ini
-    $today = date('Y-m-d');
     $stmt_stat = $pdo->prepare("
         SELECT 
             SUM(CASE WHEN status = 'belum_bayar' THEN 1 ELSE 0 END) as count_belum,
@@ -138,15 +147,19 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
     <div class="card p-3 mb-4" style="background:var(--surface);">
         <form method="GET" class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div class="d-flex align-items-center gap-2 flex-wrap">
-                <input type="text" name="q" class="form-control" style="max-width:280px;" placeholder="Cari nama pasien / RM / No Kuitansi..." value="<?= e($q) ?>">
-                <select name="status" class="form-select" style="max-width:180px;">
+                <input type="text" name="q" class="form-control" style="max-width:250px;" placeholder="Cari nama pasien / RM / No Kuitansi..." value="<?= e($q) ?>">
+                <select name="status" class="form-select" style="max-width:170px;">
                     <option value="belum_bayar" <?= $status_filter === 'belum_bayar' ? 'selected' : '' ?>>Hanya Belum Bayar</option>
                     <option value="lunas" <?= $status_filter === 'lunas' ? 'selected' : '' ?>>Hanya Lunas</option>
                     <option value="semua" <?= $status_filter === 'semua' ? 'selected' : '' ?>>Semua Status</option>
                 </select>
-                <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
-                <?php if ($q || $status_filter !== 'belum_bayar'): ?>
-                    <a href="<?= base_url('kasir/dashboard_tagihan.php') ?>" class="btn btn-ghost btn-sm">Reset</a>
+                <input type="date" name="tanggal" class="form-control" style="width:160px;" value="<?= e($tanggal) ?>" title="Filter Tanggal Tagihan">
+                <button type="submit" class="btn btn-primary btn-sm">Filter</button>
+                <?php if (!$show_all_dates): ?>
+                    <a href="<?= base_url('kasir/dashboard_tagihan.php?status=' . urlencode($status_filter) . '&tanggal=all' . ($q !== '' ? '&q=' . urlencode($q) : '')) ?>" class="btn btn-secondary btn-sm">Semua Tanggal</a>
+                <?php endif; ?>
+                <?php if ($q || $status_filter !== 'belum_bayar' || !$is_today): ?>
+                    <a href="<?= base_url('kasir/dashboard_tagihan.php') ?>" class="btn btn-ghost btn-sm">Hari Ini / Reset</a>
                 <?php endif; ?>
             </div>
 
