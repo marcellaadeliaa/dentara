@@ -23,7 +23,12 @@ if (!$id_rekam && !$id_antrian) {
     render_staff_layout('Cetak Resume Medis Pasien', function() {
         global $pdo;
 
+        $today = date('Y-m-d');
         $search = trim($_GET['q'] ?? '');
+        $tanggal_req = trim($_GET['tanggal'] ?? $today);
+        $show_all_dates = ($tanggal_req === 'all' || $tanggal_req === '');
+        $tanggal = (!$show_all_dates && preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_req)) ? $tanggal_req : ($show_all_dates ? '' : $today);
+        $is_today = ($tanggal === $today);
         $page = max(1, (int)($_GET['page'] ?? 1));
         $per_page = in_array((int)($_GET['per_page'] ?? 0), [3, 5, 10, 20]) ? (int)$_GET['per_page'] : 5;
 
@@ -37,6 +42,11 @@ if (!$id_rekam && !$id_antrian) {
             WHERE 1=1
         ";
         $params = [];
+
+        if ($tanggal !== '') {
+            $count_sql .= " AND DATE(rm.tanggal_periksa) = ?";
+            $params[] = $tanggal;
+        }
 
         if ($search) {
             $count_sql .= " AND (p.nama_pasien LIKE ? OR p.no_rm LIKE ? OR rm.asesmen LIKE ? OR u.nama_lengkap LIKE ?)";
@@ -67,6 +77,10 @@ if (!$id_rekam && !$id_antrian) {
             WHERE 1=1
         ";
 
+        if ($tanggal !== '') {
+            $sql .= " AND DATE(rm.tanggal_periksa) = ?";
+        }
+
         if ($search) {
             $sql .= " AND (p.nama_pasien LIKE ? OR p.no_rm LIKE ? OR rm.asesmen LIKE ? OR u.nama_lengkap LIKE ?)";
         }
@@ -80,21 +94,30 @@ if (!$id_rekam && !$id_antrian) {
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-4 mb-4">
                 <div>
                     <h1 style="font-size:var(--text-2xl); margin-bottom:4px;">Cetak Resume Rekam Medis</h1>
-                    <p class="text-muted" style="margin:0;">Pilih berkas rekam medis pasien di bawah ini untuk mencetak lembar resume medis resmi klinik.</p>
+                    <p class="text-muted" style="margin:0;">
+                        <?= $tanggal !== '' ? 'Berkas rekam medis ' . ($is_today ? 'hari ini' : 'tanggal') . ' (' . tanggal_indo($tanggal, true) . ').' : 'Pilih berkas rekam medis pasien di bawah ini untuk mencetak lembar resume medis resmi klinik.' ?>
+                    </p>
                 </div>
+                <span class="badge badge-mint" style="font-size:14px; padding:6px 14px;">
+                    Total <?= $is_today ? 'Hari Ini' : ($tanggal !== '' ? date('d/m/Y', strtotime($tanggal)) : 'Semua') ?>: <?= $total_rows ?> Berkas
+                </span>
             </div>
 
             <!-- Search Box & Filter -->
             <div class="card p-3 mb-4">
-                <form action="<?= base_url('dokter/cetak_rekam.php') ?>" method="GET" class="d-flex gap-2">
+                <form action="<?= base_url('dokter/cetak_rekam.php') ?>" method="GET" class="d-flex align-items-center flex-wrap gap-2">
                     <input type="hidden" name="per_page" value="<?= $per_page ?>">
-                    <div class="input-icon-group flex-1">
+                    <div class="input-icon-group flex-1" style="min-width:220px;">
                         <i class="bx bx-search"></i>
                         <input type="text" name="q" value="<?= e($search) ?>" class="form-control" placeholder="Cari Nama Pasien, No RM, Diagnosa, atau Dokter...">
                     </div>
+                    <input type="date" name="tanggal" value="<?= e($tanggal) ?>" class="form-control" style="width:165px;" title="Filter Tanggal Periksa">
                     <button type="submit" class="btn btn-primary btn-sm"><i class="bx bx-search"></i> Cari Data</button>
-                    <?php if ($search): ?>
-                        <a href="<?= base_url('dokter/cetak_rekam.php?per_page=' . $per_page) ?>" class="btn btn-secondary btn-sm">Reset</a>
+                    <?php if (!$show_all_dates): ?>
+                        <a href="<?= base_url('dokter/cetak_rekam.php?per_page=' . $per_page . '&tanggal=all' . ($search ? '&q=' . urlencode($search) : '')) ?>" class="btn btn-secondary btn-sm">Semua Tanggal</a>
+                    <?php endif; ?>
+                    <?php if (!$is_today || $search): ?>
+                        <a href="<?= base_url('dokter/cetak_rekam.php?per_page=' . $per_page) ?>" class="btn btn-ghost btn-sm">Hari Ini</a>
                     <?php endif; ?>
                 </form>
             </div>
@@ -167,6 +190,7 @@ if (!$id_rekam && !$id_antrian) {
                 <div class="d-flex align-items-center gap-3">
                     <!-- Dropdown Baris per Halaman -->
                     <form method="GET" action="<?= base_url('dokter/cetak_rekam.php') ?>" class="d-flex align-items-center gap-2">
+                        <input type="hidden" name="tanggal" value="<?= e($show_all_dates ? 'all' : $tanggal) ?>">
                         <?php if ($search): ?>
                             <input type="hidden" name="q" value="<?= e($search) ?>">
                         <?php endif; ?>
