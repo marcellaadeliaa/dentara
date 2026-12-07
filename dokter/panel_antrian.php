@@ -32,6 +32,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'panggil' && $id_antrian) {
         $stmt_p = $pdo->prepare("UPDATE antrian SET status = 'dipanggil', waktu_panggil = CURRENT_TIMESTAMP WHERE id_antrian = ?");
         $stmt_p->execute([$id_antrian]);
+        $_SESSION['tv_call_ping'] = [
+            'id_antrian' => $id_antrian,
+            'ts'         => (int)round(microtime(true) * 1000),
+        ];
         set_flash('success', 'Pasien Dipanggil', 'Nomor antrean telah dipanggil ke layar TV ruang tunggu.');
         header('Location: ' . $redirect_url);
         exit;
@@ -223,6 +227,29 @@ render_staff_layout('Panel Antrean Ruang Dokter', function() use ($id_dokter, $t
         </div>
     <?php endif; ?>
 </div>
+<?php
+    $tv_call_ping = $_SESSION['tv_call_ping'] ?? null;
+    if ($tv_call_ping) {
+        unset($_SESSION['tv_call_ping']);
+    }
+?>
+<?php if ($tv_call_ping): ?>
+<script>
+(function() {
+    const payload = <?= json_encode($tv_call_ping) ?>;
+    try {
+        if ('BroadcastChannel' in window) {
+            const ch = new BroadcastChannel('dentara_tv_call');
+            ch.postMessage(payload);
+            ch.close();
+        }
+    } catch (_) {}
+    try {
+        localStorage.setItem('dentara_tv_call_ping', JSON.stringify(payload));
+    } catch (_) {}
+})();
+</script>
+<?php endif; ?>
 <?php
 }, 'panel_antrian');
 

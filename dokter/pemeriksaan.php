@@ -196,12 +196,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         // 5. Simpan E-Prescription (Resep Obat) dengan Validasi Stok Ketat
-        $resep_obats   = $_POST['resep_obat_id'] ?? [];
-        $resep_qtys    = $_POST['resep_qty'] ?? [];
-        $resep_dosis   = $_POST['resep_dosis'] ?? [];
-        $resep_signas  = $_POST['resep_signa'] ?? [];
-        $resep_haris   = $_POST['resep_lama_hari'] ?? [];
-        $resep_catatans = $_POST['resep_catatan'] ?? [];
+        $resep_obats        = $_POST['resep_obat_id'] ?? [];
+        $resep_qtys         = $_POST['resep_qty'] ?? [];
+        $resep_dosis        = $_POST['resep_dosis'] ?? [];
+        $resep_signas       = $_POST['resep_signa'] ?? [];
+        $resep_frekuensis   = $_POST['resep_frekuensi'] ?? [];
+        $resep_takarans     = $_POST['resep_takaran'] ?? [];
+        $resep_waktus       = $_POST['resep_waktu'] ?? [];
+        $resep_waktu_custom = $_POST['resep_waktu_custom'] ?? [];
+        $resep_haris        = $_POST['resep_lama_hari'] ?? [];
+        $resep_catatans     = $_POST['resep_catatan'] ?? [];
 
         $total_biaya_obat = 0;
         $items_obat = [];
@@ -213,19 +217,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$id_ob) continue;
 
             $q_rx     = max(1, (int)($resep_qtys[$j] ?? 1));
-            $dosis    = trim($resep_dosis[$j] ?? '');
-            $signa    = trim($resep_signas[$j] ?? '');
+            $dosis    = trim((string)($resep_dosis[$j] ?? ''));
+            $signa    = trim((string)($resep_signas[$j] ?? ''));
+            $frek     = trim((string)($resep_frekuensis[$j] ?? ''));
+            $takaran  = (float)($resep_takarans[$j] ?? 1);
+            if ($takaran <= 0) $takaran = 1;
+            $waktu    = trim((string)($resep_waktus[$j] ?? ''));
+            $waktu_c  = trim((string)($resep_waktu_custom[$j] ?? ''));
             $lama_raw = trim((string)($resep_haris[$j] ?? ''));
             $lama     = ($lama_raw !== '' && (int)$lama_raw > 0) ? (int)$lama_raw : null;
-            $cat_obat = trim($resep_catatans[$j] ?? '');
+            $cat_obat = trim((string)($resep_catatans[$j] ?? ''));
 
             $rx_rows[] = [
-                'id_obat'   => $id_ob,
-                'jumlah'    => $q_rx,
-                'dosis'     => $dosis,
-                'signa'     => $signa,
-                'lama_hari' => $lama,
-                'catatan'   => $cat_obat !== '' ? $cat_obat : null
+                'id_obat'      => $id_ob,
+                'jumlah'       => $q_rx,
+                'dosis'        => $dosis,
+                'signa'        => $signa,
+                'frekuensi'    => $frek,
+                'takaran'      => $takaran,
+                'waktu'        => $waktu === 'custom' ? $waktu_c : $waktu,
+                'lama_hari'    => $lama,
+                'catatan'      => $cat_obat !== '' ? mb_substr($cat_obat, 0, 255) : null
             ];
             $obat_totals[$id_ob] = ($obat_totals[$id_ob] ?? 0) + $q_rx;
         }
@@ -254,18 +266,67 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             ");
 
+            $formatTakaranLabel = static function(float $val): string {
+                if (abs($val - 0.25) < 0.01) return '¼';
+                if (abs($val - 0.5) < 0.01)  return '½';
+                if (abs($val - 1.5) < 0.01)  return '1½';
+                return rtrim(rtrim(number_format($val, 2, '.', ''), '0'), '.');
+            };
+
             foreach ($rx_rows as $rx) {
+                $ob_info   = $obat_cache[$rx['id_obat']];
+                $satuan_ob = $ob_info['satuan'] ?: 'Unit';
+                $is_oral   = in_array(strtolower($satuan_ob), ['tablet', 'kaplet', 'kapsul', 'sachet'], true);
+
+                // Fallback server-side untuk dosis dari kekuatan sediaan nama obat + takaran sekali minum
+                $dosis_final = $rx['dosis'];
+                if ($dosis_final === '') {
+                    if (preg_match('/(\d+(?:[.,]\d+)?)\s*(mg|mcg|g|gr|ml|%)/i', $ob_info['nama_obat'], $m_str)) {
+                        $base_val  = (float)str_replace(',', '.', $m_str[1]);
+                        $base_unit = $m_str[2];
+                        if ($is_oral && in_array(strtolower($base_unit), ['mg', 'mcg', 'g', 'gr'], true) && abs($rx['takaran'] - 1.0) >= 0.01) {
+                            $eff = rtrim(rtrim(number_format($base_val * $rx['takaran'], 2, '.', ''), '0'), '.');
+                            $dosis_final = "{$eff}{$base_unit} (" . $formatTakaranLabel($rx['takaran']) . " {$satuan_ob})";
+                        } else {
+                            $dosis_final = str_replace(',', '.', $m_str[1]) . $base_unit;
+                        }
+                    } else {
+                        $dosis_final = $is_oral ? ($formatTakaranLabel($rx['takaran']) . " {$satuan_ob}") : $satuan_ob;
+                    }
+                }
+
+                // Fallback server-side untuk aturan_pakai terstruktur
+                $signa_final = $rx['signa'];
+                if ($signa_final === '') {
+                    $frek_val  = $rx['frekuensi'];
+                    $waktu_val = $rx['waktu'];
+                    if (ctype_digit($frek_val) && (int)$frek_val > 0) {
+                        $prefix_signa = $is_oral
+                            ? "{$frek_val}x" . $formatTakaranLabel($rx['takaran']) . " {$satuan_ob}"
+                            : "{$frek_val}x sehari";
+                        $signa_final = $waktu_val !== '' ? "{$prefix_signa}, " . lcfirst($waktu_val) : $prefix_signa;
+                    } elseif ($frek_val === 'prn') {
+                        $prefix_signa = $is_oral
+                            ? "Bila perlu (" . $formatTakaranLabel($rx['takaran']) . " {$satuan_ob})"
+                            : "Bila perlu";
+                        $signa_final = $waktu_val !== '' ? "{$prefix_signa}, " . lcfirst($waktu_val) : $prefix_signa;
+                    } elseif ($waktu_val !== '') {
+                        $signa_final = $waktu_val;
+                    } else {
+                        $signa_final = 'Sesuai anjuran dokter';
+                    }
+                }
+
                 $stmt_rxd->execute([
                     $id_resep,
                     $rx['id_obat'],
                     $rx['jumlah'],
-                    $rx['dosis'],
-                    $rx['signa'],
+                    mb_substr($dosis_final, 0, 50),
+                    mb_substr($signa_final, 0, 100),
                     $rx['lama_hari'],
                     $rx['catatan']
                 ]);
 
-                $ob_info  = $obat_cache[$rx['id_obat']];
                 $harga_ob = (float)$ob_info['harga_jual'];
                 $sub_ob   = $rx['jumlah'] * $harga_ob;
                 $total_biaya_obat += $sub_ob;
@@ -561,15 +622,57 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                     </div>
                 </div>
 
-                <!-- SEKSI 5: E-PRESCRIPTION (RESEP ELEKTRONIK KE APOTEKER) -->
+                <!-- SEKSI 5: E-PRESCRIPTION (STANDAR E-RESEP DOKTER INDONESIA) -->
+                <style>
+                    .resep-grid-signa {
+                        display: grid;
+                        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.35fr);
+                        gap: 10px;
+                        align-items: start;
+                    }
+                    .resep-grid-qty {
+                        display: grid;
+                        grid-template-columns: minmax(0, 1.1fr) 115px minmax(0, 1.25fr);
+                        gap: 10px;
+                        align-items: start;
+                    }
+                    .resep-note-chips {
+                        display: flex;
+                        flex-wrap: wrap;
+                        gap: 6px;
+                        margin-top: 6px;
+                    }
+                    .resep-note-chip {
+                        border: 1px solid var(--border-color);
+                        background: #FFFFFF;
+                        color: var(--text-muted);
+                        font-size: 11px;
+                        font-weight: 600;
+                        padding: 2px 9px;
+                        border-radius: 999px;
+                        cursor: pointer;
+                        transition: all 0.15s ease;
+                    }
+                    .resep-note-chip:hover {
+                        border-color: var(--primary);
+                        color: var(--primary);
+                        background: rgba(43, 181, 160, 0.08);
+                    }
+                    @media (max-width: 768px) {
+                        .resep-grid-signa,
+                        .resep-grid-qty {
+                            grid-template-columns: 1fr;
+                        }
+                    }
+                </style>
                 <div class="card p-6" style="border-radius:var(--radius-lg);">
                     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
                         <div>
                             <h3 style="font-size:18px; color:var(--primary); margin:0;">
-                                <i class="bx bxs-capsule"></i> 5. Resep Obat Elektronik
+                                <i class="bx bxs-capsule"></i> 5. Resep Obat Elektronik (e-Resep)
                             </h3>
                             <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
-                                Jumlah obat minum dihitung per <strong>tablet / kapsul / kaplet</strong> sesuai kebutuhan pasien (bukan per strip).
+                                Standar peresepan Indonesia (<strong>R/ Obat &amp; Sediaan</strong>, <strong>Signatura</strong>, <strong>Dosis</strong> auto-isi &amp; dapat diedit, serta <strong>Numero</strong> otomatis).
                             </div>
                         </div>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="tambahBarisResep()">
@@ -577,20 +680,15 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                         </button>
                     </div>
 
-                    <datalist id="signa-presets">
-                        <option value="3x1 sesudah makan">
-                        <option value="2x1 sesudah makan">
-                        <option value="1x1 sesudah makan">
-                        <option value="3x1 bila nyeri sesudah makan">
-                        <option value="Kumur 2x sehari setelah sikat gigi">
-                        <option value="Oleskan tipis 3x sehari pada area luka">
-                    </datalist>
-
                     <div id="resep-container" style="display:flex; flex-direction:column; gap:14px;">
                         <div class="resep-row p-3" style="border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--surface-subtle);">
-                            <div class="d-flex gap-2 align-items-start flex-wrap mb-2">
-                                <div style="flex:2; min-width:240px;">
-                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Pilih Obat (Tersedia di Apotek)</label>
+                            <input type="hidden" name="resep_signa[]" class="input-signa" value="">
+                            <input type="hidden" name="resep_takaran[]" class="input-resep-takaran" value="1">
+
+                            <!-- Baris 1: R/ Pilih Obat Full Width -->
+                            <div class="d-flex gap-2 align-items-start mb-3">
+                                <div style="flex:1; min-width:0;">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;"><strong>R/</strong> Nama Obat, Kekuatan &amp; Sediaan (Tersedia di Apotek)</label>
                                     <select name="resep_obat_id[]" class="form-select select-obat" onchange="onSelectObat(this)">
                                         <option value="">-- Pilih Obat --</option>
                                         <?php foreach ($master_obat as $mo): 
@@ -599,6 +697,7 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                                             <option value="<?= (int)$mo['id_obat'] ?>"
                                                     data-stok="<?= (int)$mo['stok'] ?>"
                                                     data-satuan="<?= e($mo['satuan']) ?>"
+                                                    data-kategori="<?= e($mo['kategori']) ?>"
                                                     data-harga="<?= (float)$mo['harga_jual'] ?>"
                                                     data-nama="<?= e($mo['nama_obat']) ?>"
                                                     <?= $habis ? 'disabled' : '' ?>>
@@ -606,11 +705,7 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
-                                    <div class="obat-stok-info text-muted" style="font-size:11.5px; margin-top:4px;">Pilih obat untuk melihat sisa stok apotek.</div>
-                                </div>
-                                <div style="flex:1; min-width:130px;">
-                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Dosis</label>
-                                    <input type="text" name="resep_dosis[]" class="form-control" placeholder="cth: 500mg">
+                                    <div class="obat-stok-info text-muted" style="font-size:11.5px; margin-top:4px;">Pilih obat untuk melihat kategori, kekuatan sediaan &amp; sisa stok apotek.</div>
                                 </div>
                                 <div style="padding-top:22px;">
                                     <button type="button" class="btn btn-ghost btn-sm" onclick="hapusBarisResep(this)" title="Hapus Baris Obat">
@@ -619,27 +714,94 @@ render_staff_layout('Pemeriksaan Pasien EMR: ' . $antrian['nama_pasien'], functi
                                 </div>
                             </div>
 
-                            <div class="d-flex gap-2 align-items-end flex-wrap mb-2">
-                                <div style="flex:2; min-width:200px;">
-                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Aturan Minum / Pakai (Signa)</label>
-                                    <input type="text" name="resep_signa[]" class="form-control input-signa" list="signa-presets" placeholder="cth: 3x1 sesudah makan" oninput="onSignaOrDaysChange(this)">
+                            <!-- Baris 2: Signatura Terstruktur (Frekuensi | Sekali Pakai | Waktu / Cara Pakai) -->
+                            <div class="resep-grid-signa mb-2">
+                                <div>
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Frekuensi (Signa)</label>
+                                    <select name="resep_frekuensi[]" class="form-select select-frekuensi" onchange="onResepFormulaChange(this)">
+                                        <option value="">-- Pilih --</option>
+                                        <option value="1">1x sehari (1 dd)</option>
+                                        <option value="2">2x sehari (2 dd)</option>
+                                        <option value="3">3x sehari (3 dd)</option>
+                                        <option value="4">4x sehari (4 dd)</option>
+                                        <option value="prn">Bila perlu (p.r.n.)</option>
+                                        <option value="custom">Aturan khusus</option>
+                                    </select>
                                 </div>
-                                <div style="flex:1; min-width:120px;">
-                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Lama (Hari)</label>
-                                    <input type="number" name="resep_lama_hari[]" min="1" class="form-control input-lama-hari" placeholder="cth: 5" oninput="onSignaOrDaysChange(this)">
-                                </div>
-                                <div style="flex:1.2; min-width:155px;">
-                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Jumlah Dibutuhkan</label>
+
+                                <div class="takaran-col">
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Sekali Pakai</label>
                                     <div class="d-flex align-items-center gap-1">
-                                        <input type="number" name="resep_qty[]" value="1" min="1" class="form-control input-resep-qty" style="width:85px;" oninput="onQtyChange(this)">
-                                        <span class="badge badge-secondary obat-unit-label" style="white-space:nowrap;">Unit</span>
+                                        <select class="form-select select-takaran" onchange="onTakaranChange(this)">
+                                            <option value="0.5">&frac12;</option>
+                                            <option value="1" selected>1</option>
+                                            <option value="1.5">1&frac12;</option>
+                                            <option value="2">2</option>
+                                            <option value="3">3</option>
+                                        </select>
+                                        <span class="badge badge-secondary obat-takaran-unit" style="white-space:nowrap; font-size:11px;">Unit</span>
                                     </div>
+                                </div>
+
+                                <div>
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Waktu / Cara Pakai</label>
+                                    <select name="resep_waktu[]" class="form-select select-waktu" onchange="onResepFormulaChange(this)">
+                                        <option value="">-- Keterangan --</option>
+                                        <option value="Sesudah makan">Sesudah makan (p.c.)</option>
+                                        <option value="Sebelum makan">Sebelum makan (a.c.)</option>
+                                        <option value="Bersama makan">Bersama makan (d.c.)</option>
+                                        <option value="Bila nyeri / demam">Bila nyeri / demam (p.r.n.)</option>
+                                        <option value="Sebelum tidur">Sebelum tidur (h.s.)</option>
+                                        <option value="Kumur setelah sikat gigi (jangan ditelan)">Kumur — jangan ditelan (u.e.)</option>
+                                        <option value="Oles tipis pada area luka">Oles tipis pada luka (u.e.)</option>
+                                        <option value="custom">Lainnya (ketik manual)...</option>
+                                    </select>
                                 </div>
                             </div>
 
+                            <!-- Baris 3: Dosis per Pakai (Auto-Fill & Editable) | Lama (Hari) | Jumlah Obat (Numero) -->
+                            <div class="resep-grid-qty mb-2">
+                                <div>
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Dosis per Pakai <span class="text-muted" style="font-weight:400;">(Auto / Edit)</span></label>
+                                    <input type="text" name="resep_dosis[]" class="form-control input-resep-dosis" placeholder="Otomatis dari obat" oninput="onDosisManualChange(this)">
+                                    <div class="dosis-efektif-hint text-muted" style="font-size:10.5px; margin-top:3px; min-height:14px;"></div>
+                                </div>
+
+                                <div>
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Lama (Hari)</label>
+                                    <input type="number" name="resep_lama_hari[]" min="1" max="90" class="form-control input-lama-hari" placeholder="cth: 5" oninput="onResepFormulaChange(this)">
+                                </div>
+
+                                <div>
+                                    <label class="form-label" style="font-size:12px; margin-bottom:4px;">Jumlah Obat (No.)</label>
+                                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                                        <input type="number" name="resep_qty[]" value="1" min="1" class="form-control input-resep-qty" style="width:84px;" oninput="onQtyChange(this)">
+                                        <span class="badge badge-secondary obat-unit-label" style="white-space:nowrap; font-size:11.5px;">Unit</span>
+                                    </div>
+                                    <div class="qty-calc-hint text-muted" style="font-size:10.5px; margin-top:3px; min-height:14px;"></div>
+                                </div>
+                            </div>
+
+                            <!-- Input Aturan Khusus (Muncul hanya jika pilih Aturan khusus / Lainnya) -->
+                            <div class="resep-custom-waktu-wrap mb-2" style="display:none;">
+                                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Aturan Pakai Khusus</label>
+                                <input type="text" name="resep_waktu_custom[]" class="form-control input-waktu-custom" placeholder="cth: Diminum 1 jam sebelum tindakan, atau 2x sehari pagi &amp; malam" oninput="syncResepSummary(this.closest('.resep-row'))">
+                            </div>
+
+                            <!-- Pratinjau Etiket Farmasi Standar Indonesia -->
+                            <div class="resep-etiket-preview mb-2" style="display:none; font-size:12px; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(43,181,160,0.08); border:1px dashed rgba(43,181,160,0.45); color:var(--text-main);">
+                                <i class="bx bx-purchase-tag-alt text-primary"></i>
+                                <strong>Etiket Farmasi:</strong> <span class="resep-etiket-text"></span>
+                            </div>
+
                             <div>
-                                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Catatan Obat (Opsional)</label>
-                                <input type="text" name="resep_catatan[]" class="form-control input-resep-catatan" placeholder="cth: Habiskan antibiotik, diminum bila nyeri, atau catatan beli sisa di apotek luar...">
+                                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Instruksi / Catatan Farmasi (Opsional)</label>
+                                <input type="text" name="resep_catatan[]" class="form-control input-resep-catatan" placeholder="cth: Harus dihabiskan (antibiotik), diminum bila nyeri, atau beli sisa di apotek luar...">
+                                <div class="resep-note-chips">
+                                    <button type="button" class="resep-note-chip" onclick="appendCatatanObat(this, 'Harus dihabiskan sesuai anjuran dokter')">+ Habiskan antibiotik</button>
+                                    <button type="button" class="resep-note-chip" onclick="appendCatatanObat(this, 'Diminum bila nyeri, hentikan jika nyeri reda')">+ Diminum bila nyeri</button>
+                                    <button type="button" class="resep-note-chip" onclick="appendCatatanObat(this, 'Obat luar, tidak untuk ditelan')">+ Obat luar</button>
+                                </div>
                             </div>
 
                             <div class="resep-stock-alert alert alert-danger mt-2 mb-0 p-2" style="display:none; font-size:12px;">
@@ -958,9 +1120,36 @@ function buildObatOptionsHtml() {
         const info = habis
             ? `STOK HABIS (0 ${escapeHtml(o.satuan)})`
             : `Stok: ${stok} ${escapeHtml(o.satuan)} (Rp ${harga.toLocaleString('id-ID')}/${escapeHtml(o.satuan)})`;
-        html += `<option value="${o.id_obat}" data-stok="${stok}" data-satuan="${escapeHtml(o.satuan)}" data-harga="${harga}" data-nama="${escapeHtml(o.nama_obat)}" ${habis ? 'disabled' : ''}>${escapeHtml(o.nama_obat)} — ${info}</option>`;
+        html += `<option value="${o.id_obat}" data-stok="${stok}" data-satuan="${escapeHtml(o.satuan)}" data-kategori="${escapeHtml(o.kategori || '')}" data-harga="${harga}" data-nama="${escapeHtml(o.nama_obat)}" ${habis ? 'disabled' : ''}>${escapeHtml(o.nama_obat)} — ${info}</option>`;
     });
     return html;
+}
+
+function parseStrengthFromName(namaObat) {
+    const m = String(namaObat || '').match(/(\d+(?:[.,]\d+)?)\s*(mg|mcg|g|gr|ml|%)/i);
+    if (!m) return null;
+    const rawNum = m[1].replace(',', '.');
+    return {
+        raw: rawNum + m[2],
+        value: parseFloat(rawNum),
+        unit: m[2]
+    };
+}
+
+function isCountableOralUnit(satuan) {
+    return ['tablet', 'kaplet', 'kapsul', 'sachet'].includes(String(satuan || '').trim().toLowerCase());
+}
+
+function formatTakaranLabel(val) {
+    const n = parseFloat(val);
+    if (Math.abs(n - 0.25) < 0.01) return '¼';
+    if (Math.abs(n - 0.5) < 0.01) return '½';
+    if (Math.abs(n - 1.5) < 0.01) return '1½';
+    return String(parseFloat(n.toFixed(2)));
+}
+
+function formatNumClean(val) {
+    return String(parseFloat(Number(val).toFixed(2)));
 }
 
 function tambahBarisResep() {
@@ -969,17 +1158,15 @@ function tambahBarisResep() {
     div.className = 'resep-row p-3';
     div.style.cssText = 'border:1px solid var(--border-color); border-radius:var(--radius-md); background:var(--surface-subtle);';
     div.innerHTML = `
-        <div class="d-flex gap-2 align-items-start flex-wrap mb-2">
-            <div style="flex:2; min-width:240px;">
-                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Pilih Obat (Tersedia di Apotek)</label>
+        <input type="hidden" name="resep_signa[]" class="input-signa" value="">
+        <input type="hidden" name="resep_takaran[]" class="input-resep-takaran" value="1">
+        <div class="d-flex gap-2 align-items-start mb-3">
+            <div style="flex:1; min-width:0;">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;"><strong>R/</strong> Nama Obat, Kekuatan &amp; Sediaan (Tersedia di Apotek)</label>
                 <select name="resep_obat_id[]" class="form-select select-obat" onchange="onSelectObat(this)">
                     ${buildObatOptionsHtml()}
                 </select>
-                <div class="obat-stok-info text-muted" style="font-size:11.5px; margin-top:4px;">Pilih obat untuk melihat sisa stok apotek.</div>
-            </div>
-            <div style="flex:1; min-width:130px;">
-                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Dosis</label>
-                <input type="text" name="resep_dosis[]" class="form-control" placeholder="cth: 500mg">
+                <div class="obat-stok-info text-muted" style="font-size:11.5px; margin-top:4px;">Pilih obat untuk melihat kategori, kekuatan sediaan &amp; sisa stok apotek.</div>
             </div>
             <div style="padding-top:22px;">
                 <button type="button" class="btn btn-ghost btn-sm" onclick="hapusBarisResep(this)" title="Hapus Baris Obat">
@@ -987,26 +1174,82 @@ function tambahBarisResep() {
                 </button>
             </div>
         </div>
-        <div class="d-flex gap-2 align-items-end flex-wrap mb-2">
-            <div style="flex:2; min-width:200px;">
-                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Aturan Minum / Pakai (Signa)</label>
-                <input type="text" name="resep_signa[]" class="form-control input-signa" list="signa-presets" placeholder="cth: 3x1 sesudah makan" oninput="onSignaOrDaysChange(this)">
+        <div class="resep-grid-signa mb-2">
+            <div>
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Frekuensi (Signa)</label>
+                <select name="resep_frekuensi[]" class="form-select select-frekuensi" onchange="onResepFormulaChange(this)">
+                    <option value="">-- Pilih --</option>
+                    <option value="1">1x sehari (1 dd)</option>
+                    <option value="2">2x sehari (2 dd)</option>
+                    <option value="3">3x sehari (3 dd)</option>
+                    <option value="4">4x sehari (4 dd)</option>
+                    <option value="prn">Bila perlu (p.r.n.)</option>
+                    <option value="custom">Aturan khusus</option>
+                </select>
             </div>
-            <div style="flex:1; min-width:120px;">
-                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Lama (Hari)</label>
-                <input type="number" name="resep_lama_hari[]" min="1" class="form-control input-lama-hari" placeholder="cth: 5" oninput="onSignaOrDaysChange(this)">
-            </div>
-            <div style="flex:1.2; min-width:155px;">
-                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Jumlah Dibutuhkan</label>
+            <div class="takaran-col">
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Sekali Pakai</label>
                 <div class="d-flex align-items-center gap-1">
-                    <input type="number" name="resep_qty[]" value="1" min="1" class="form-control input-resep-qty" style="width:85px;" oninput="onQtyChange(this)">
-                    <span class="badge badge-secondary obat-unit-label" style="white-space:nowrap;">Unit</span>
+                    <select class="form-select select-takaran" onchange="onTakaranChange(this)">
+                        <option value="0.5">&frac12;</option>
+                        <option value="1" selected>1</option>
+                        <option value="1.5">1&frac12;</option>
+                        <option value="2">2</option>
+                        <option value="3">3</option>
+                    </select>
+                    <span class="badge badge-secondary obat-takaran-unit" style="white-space:nowrap; font-size:11px;">Unit</span>
                 </div>
             </div>
+            <div>
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Waktu / Cara Pakai</label>
+                <select name="resep_waktu[]" class="form-select select-waktu" onchange="onResepFormulaChange(this)">
+                    <option value="">-- Keterangan --</option>
+                    <option value="Sesudah makan">Sesudah makan (p.c.)</option>
+                    <option value="Sebelum makan">Sebelum makan (a.c.)</option>
+                    <option value="Bersama makan">Bersama makan (d.c.)</option>
+                    <option value="Bila nyeri / demam">Bila nyeri / demam (p.r.n.)</option>
+                    <option value="Sebelum tidur">Sebelum tidur (h.s.)</option>
+                    <option value="Kumur setelah sikat gigi (jangan ditelan)">Kumur — jangan ditelan (u.e.)</option>
+                    <option value="Oles tipis pada area luka">Oles tipis pada luka (u.e.)</option>
+                    <option value="custom">Lainnya (ketik manual)...</option>
+                </select>
+            </div>
+        </div>
+        <div class="resep-grid-qty mb-2">
+            <div>
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Dosis per Pakai <span class="text-muted" style="font-weight:400;">(Auto / Edit)</span></label>
+                <input type="text" name="resep_dosis[]" class="form-control input-resep-dosis" placeholder="Otomatis dari obat" oninput="onDosisManualChange(this)">
+                <div class="dosis-efektif-hint text-muted" style="font-size:10.5px; margin-top:3px; min-height:14px;"></div>
+            </div>
+            <div>
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Lama (Hari)</label>
+                <input type="number" name="resep_lama_hari[]" min="1" max="90" class="form-control input-lama-hari" placeholder="cth: 5" oninput="onResepFormulaChange(this)">
+            </div>
+            <div>
+                <label class="form-label" style="font-size:12px; margin-bottom:4px;">Jumlah Obat (No.)</label>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <input type="number" name="resep_qty[]" value="1" min="1" class="form-control input-resep-qty" style="width:84px;" oninput="onQtyChange(this)">
+                    <span class="badge badge-secondary obat-unit-label" style="white-space:nowrap; font-size:11.5px;">Unit</span>
+                </div>
+                <div class="qty-calc-hint text-muted" style="font-size:10.5px; margin-top:3px; min-height:14px;"></div>
+            </div>
+        </div>
+        <div class="resep-custom-waktu-wrap mb-2" style="display:none;">
+            <label class="form-label" style="font-size:12px; margin-bottom:4px;">Aturan Pakai Khusus</label>
+            <input type="text" name="resep_waktu_custom[]" class="form-control input-waktu-custom" placeholder="cth: Diminum 1 jam sebelum tindakan, atau 2x sehari pagi &amp; malam" oninput="syncResepSummary(this.closest('.resep-row'))">
+        </div>
+        <div class="resep-etiket-preview mb-2" style="display:none; font-size:12px; padding:8px 10px; border-radius:var(--radius-sm); background:rgba(43,181,160,0.08); border:1px dashed rgba(43,181,160,0.45); color:var(--text-main);">
+            <i class="bx bx-purchase-tag-alt text-primary"></i>
+            <strong>Etiket Farmasi:</strong> <span class="resep-etiket-text"></span>
         </div>
         <div>
-            <label class="form-label" style="font-size:12px; margin-bottom:4px;">Catatan Obat (Opsional)</label>
-            <input type="text" name="resep_catatan[]" class="form-control input-resep-catatan" placeholder="cth: Habiskan antibiotik, diminum bila nyeri, atau catatan beli sisa di apotek luar...">
+            <label class="form-label" style="font-size:12px; margin-bottom:4px;">Instruksi / Catatan Farmasi (Opsional)</label>
+            <input type="text" name="resep_catatan[]" class="form-control input-resep-catatan" placeholder="cth: Harus dihabiskan (antibiotik), diminum bila nyeri, atau beli sisa di apotek luar...">
+            <div class="resep-note-chips">
+                <button type="button" class="resep-note-chip" onclick="appendCatatanObat(this, 'Harus dihabiskan sesuai anjuran dokter')">+ Habiskan antibiotik</button>
+                <button type="button" class="resep-note-chip" onclick="appendCatatanObat(this, 'Diminum bila nyeri, hentikan jika nyeri reda')">+ Diminum bila nyeri</button>
+                <button type="button" class="resep-note-chip" onclick="appendCatatanObat(this, 'Obat luar, tidak untuk ditelan')">+ Obat luar</button>
+            </div>
         </div>
         <div class="resep-stock-alert alert alert-danger mt-2 mb-0 p-2" style="display:none; font-size:12px;">
             <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -1020,6 +1263,15 @@ function tambahBarisResep() {
     container.appendChild(div);
 }
 
+function appendCatatanObat(btnEl, text) {
+    const row = btnEl.closest('.resep-row');
+    const input = row.querySelector('.input-resep-catatan');
+    const cur = (input.value || '').trim();
+    if (cur.toLowerCase().includes(text.toLowerCase())) return;
+    input.value = cur ? `${cur}. ${text}` : text;
+    input.focus();
+}
+
 function hapusBarisResep(btnEl) {
     const container = document.getElementById('resep-container');
     const row = btnEl.closest('.resep-row');
@@ -1027,8 +1279,15 @@ function hapusBarisResep(btnEl) {
         row.remove();
     } else {
         row.querySelector('.select-obat').value = '';
-        row.querySelector('input[name="resep_dosis[]"]').value = '';
+        const dosisInput = row.querySelector('.input-resep-dosis');
+        dosisInput.value = '';
+        delete dosisInput.dataset.manualDosis;
         row.querySelector('.input-signa').value = '';
+        row.querySelector('.input-resep-takaran').value = '1';
+        row.querySelector('.select-frekuensi').value = '';
+        row.querySelector('.select-takaran').value = '1';
+        row.querySelector('.select-waktu').value = '';
+        row.querySelector('.input-waktu-custom').value = '';
         row.querySelector('.input-lama-hari').value = '';
         const qtyInput = row.querySelector('.input-resep-qty');
         qtyInput.value = 1;
@@ -1045,58 +1304,284 @@ function onSelectObat(selectEl) {
     const opt = selectEl.options[selectEl.selectedIndex];
     const infoEl = row.querySelector('.obat-stok-info');
     const unitEl = row.querySelector('.obat-unit-label');
+    const takaranUnitEl = row.querySelector('.obat-takaran-unit');
+    const takaranSel = row.querySelector('.select-takaran');
+    const frekSel = row.querySelector('.select-frekuensi');
+    const waktuSel = row.querySelector('.select-waktu');
+    const qtyInput = row.querySelector('.input-resep-qty');
+    const dosisInput = row.querySelector('.input-resep-dosis');
+    const lamaInput = row.querySelector('.input-lama-hari');
+
+    // Reset manual lock qty & dosis saat ganti jenis obat agar nilai baru selalu sinkron
+    delete qtyInput.dataset.manualQty;
+    delete dosisInput.dataset.manualDosis;
 
     if (!selectEl.value) {
-        infoEl.textContent = 'Pilih obat untuk melihat sisa stok apotek.';
+        infoEl.textContent = 'Pilih obat untuk melihat kategori, kekuatan sediaan & sisa stok apotek.';
         infoEl.className = 'obat-stok-info text-muted';
         unitEl.textContent = 'Unit';
+        takaranUnitEl.textContent = 'Unit';
+        takaranSel.disabled = false;
+        dosisInput.value = '';
+        lamaInput.placeholder = 'cth: 5';
+        row.querySelector('.dosis-efektif-hint').textContent = '';
+        row.querySelector('.qty-calc-hint').textContent = '';
+        row.querySelector('.resep-etiket-preview').style.display = 'none';
+        row.querySelector('.resep-custom-waktu-wrap').style.display = 'none';
+        row.querySelector('.input-signa').value = '';
     } else {
         const stok = parseInt(opt.dataset.stok || '0', 10);
         const satuan = opt.dataset.satuan || 'Unit';
+        const kategori = opt.dataset.kategori || '';
         const harga = parseFloat(opt.dataset.harga || '0');
+        const nama = opt.dataset.nama || '';
+        const strength = parseStrengthFromName(nama);
+        const isOral = isCountableOralUnit(satuan);
+
         unitEl.textContent = satuan;
-        infoEl.innerHTML = `Tersedia di apotek: <strong>${stok} ${escapeHtml(satuan)}</strong> &bull; Harga: Rp ${harga.toLocaleString('id-ID')}/${escapeHtml(satuan)}`;
+        takaranUnitEl.textContent = isOral ? satuan : 'Kemasan';
+        takaranSel.disabled = !isOral;
+        if (!isOral) {
+            takaranSel.value = '1';
+        }
+
+        const catBadge = kategori === 'Antibiotik'
+            ? '<span class="badge badge-warning" style="font-size:10px; margin-right:6px;">Antibiotik • Wajib dihabiskan</span>'
+            : (kategori ? `<span class="badge badge-secondary" style="font-size:10px; margin-right:6px;">${escapeHtml(kategori)}</span>` : '');
+        const strengthBadge = strength ? `Kekuatan: <strong>${escapeHtml(strength.raw)}</strong> &bull; ` : '';
+        infoEl.innerHTML = `${catBadge}${strengthBadge}Stok: <strong>${stok} ${escapeHtml(satuan)}</strong> &bull; Rp ${harga.toLocaleString('id-ID')}/${escapeHtml(satuan)}`;
         infoEl.className = stok <= 10 ? 'obat-stok-info text-warning' : 'obat-stok-info text-success';
-        recalcQtyFromSignaDays(row);
+
+        // Set smart default klinis sesuai standar peresepan kedokteran gigi Indonesia
+        const lowerName = nama.toLowerCase();
+        if (!isOral) {
+            qtyInput.value = 1;
+            lamaInput.placeholder = 'opsional';
+            if (/gargle|kumur|mouthwash/.test(lowerName)) {
+                frekSel.value = '2';
+                waktuSel.value = 'Kumur setelah sikat gigi (jangan ditelan)';
+            } else if (/gel|ointment|salep|orabase|cream|krim/.test(lowerName)) {
+                frekSel.value = '3';
+                waktuSel.value = 'Oles tipis pada area luka';
+            } else {
+                if (!frekSel.value) frekSel.value = '2';
+                if (!waktuSel.value) waktuSel.value = 'Sesudah makan';
+            }
+        } else {
+            lamaInput.placeholder = kategori === 'Antibiotik' ? 'cth: 5-7' : 'cth: 3-5';
+            if (/cefadroxil/.test(lowerName)) {
+                frekSel.value = '2';
+            } else if (kategori === 'Vitamin' || /vitamin|caviplex/.test(lowerName)) {
+                frekSel.value = '1';
+            } else {
+                frekSel.value = '3';
+            }
+            if (!waktuSel.value || /kumur|oles tipis/i.test(waktuSel.value)) {
+                waktuSel.value = 'Sesudah makan';
+            }
+        }
+
+        recalcQtyFromFormula(row, false);
+        syncResepSummary(row);
     }
 
     validasiSemuaStok();
     hitungSummaryBiaya();
 }
 
-function recalcQtyFromSignaDays(row) {
+function recalcQtyFromFormula(row, forceUnlock = false) {
     const sel = row.querySelector('.select-obat');
-    if (!sel || !sel.value) return;
-    const opt = sel.options[sel.selectedIndex];
-    const satuan = (opt.dataset.satuan || '').toLowerCase();
-    const isSolidOral = ['tablet', 'kaplet', 'kapsul'].includes(satuan);
     const qtyInput = row.querySelector('.input-resep-qty');
-
-    if (!isSolidOral || qtyInput.dataset.manualQty === '1') {
+    const hintEl = row.querySelector('.qty-calc-hint');
+    if (!sel || !sel.value) {
+        if (hintEl) hintEl.textContent = '';
         return;
     }
 
-    const signa = (row.querySelector('.input-signa').value || '').trim();
-    const days = parseInt(row.querySelector('.input-lama-hari').value || '0', 10);
-    const match = signa.match(/^(\d+)\s*[xX*]\s*(\d+)/);
+    if (forceUnlock) {
+        delete qtyInput.dataset.manualQty;
+    }
 
-    if (match && days > 0) {
-        const perHari = parseInt(match[1], 10) * parseInt(match[2], 10);
-        if (perHari > 0) {
-            qtyInput.value = perHari * days;
+    const opt = sel.options[sel.selectedIndex];
+    const satuan = opt.dataset.satuan || 'Unit';
+    const isOral = isCountableOralUnit(satuan);
+    const frekVal = row.querySelector('.select-frekuensi').value;
+    const takaran = parseFloat(row.querySelector('.select-takaran').value || '1') || 1;
+    const days = parseInt(row.querySelector('.input-lama-hari').value || '0', 10);
+
+    if (!isOral) {
+        if (qtyInput.dataset.manualQty !== '1') {
+            qtyInput.value = 1;
+            if (hintEl) {
+                hintEl.className = 'qty-calc-hint text-muted';
+                hintEl.textContent = `Per kemasan (${satuan})`;
+            }
+        }
+        return;
+    }
+
+    const frekNum = /^\d+$/.test(frekVal) ? parseInt(frekVal, 10) : 0;
+
+    if (frekNum > 0 && days > 0) {
+        const autoQty = Math.max(1, Math.ceil(frekNum * takaran * days));
+        if (qtyInput.dataset.manualQty !== '1') {
+            qtyInput.value = autoQty;
+            if (hintEl) {
+                hintEl.className = 'qty-calc-hint text-success font-bold';
+                hintEl.textContent = `Auto: ${frekNum}×${formatTakaranLabel(takaran)}×${days} hari`;
+            }
+        } else if (hintEl) {
+            hintEl.className = 'qty-calc-hint text-warning';
+            hintEl.innerHTML = `Manual (<a href="javascript:void(0)" onclick="resetAutoQty(this)" style="color:var(--primary); text-decoration:underline;">Auto: ${autoQty}</a>)`;
+        }
+    } else if (qtyInput.dataset.manualQty !== '1') {
+        if (hintEl) {
+            hintEl.className = 'qty-calc-hint text-muted';
+            hintEl.textContent = frekVal === 'prn' ? 'Atur jumlah sesuai kebutuhan' : 'Isi Lama (Hari) utk hitung otomatis';
         }
     }
 }
 
-function onSignaOrDaysChange(inputEl) {
+function resetAutoQty(linkEl) {
+    const row = linkEl.closest('.resep-row');
+    recalcQtyFromFormula(row, true);
+    syncResepSummary(row);
+    validasiSemuaStok();
+    hitungSummaryBiaya();
+}
+
+function syncResepSummary(row) {
+    const sel = row.querySelector('.select-obat');
+    const dosisInput = row.querySelector('.input-resep-dosis');
+    const signaInput = row.querySelector('.input-signa');
+    const dosisHint = row.querySelector('.dosis-efektif-hint');
+    const previewBox = row.querySelector('.resep-etiket-preview');
+    const previewTxt = row.querySelector('.resep-etiket-text');
+    const customWrap = row.querySelector('.resep-custom-waktu-wrap');
+
+    const frekVal = row.querySelector('.select-frekuensi').value;
+    const waktuVal = row.querySelector('.select-waktu').value;
+    const customVal = (row.querySelector('.input-waktu-custom').value || '').trim();
+
+    if (customWrap) {
+        customWrap.style.display = (frekVal === 'custom' || waktuVal === 'custom') ? 'block' : 'none';
+    }
+
+    if (!sel || !sel.value) {
+        dosisInput.value = '';
+        signaInput.value = '';
+        if (dosisHint) dosisHint.textContent = '';
+        if (previewBox) previewBox.style.display = 'none';
+        return;
+    }
+
+    const opt = sel.options[sel.selectedIndex];
+    const nama = opt.dataset.nama || '';
+    const satuan = opt.dataset.satuan || 'Unit';
+    const isOral = isCountableOralUnit(satuan);
+    const strength = parseStrengthFromName(nama);
+    const takaran = parseFloat(row.querySelector('.select-takaran').value || '1') || 1;
+    const takaranLbl = formatTakaranLabel(takaran);
+    const days = parseInt(row.querySelector('.input-lama-hari').value || '0', 10);
+    const qty = parseInt(row.querySelector('.input-resep-qty').value || '1', 10) || 1;
+
+    const takaranHidden = row.querySelector('.input-resep-takaran');
+    if (takaranHidden) {
+        takaranHidden.value = String(takaran);
+    }
+
+    // 1. Hitung Dosis per Pakai secara otomatis (tetapi tetap menghormati editan manual dokter!)
+    let autoDosisText = '';
+    if (strength) {
+        const isMassUnit = ['mg', 'mcg', 'g', 'gr'].includes(strength.unit.toLowerCase());
+        if (isOral && isMassUnit && Math.abs(takaran - 1) >= 0.01) {
+            const effVal = formatNumClean(strength.value * takaran);
+            autoDosisText = `${effVal}${strength.unit} (${takaranLbl} ${satuan})`;
+        } else {
+            autoDosisText = strength.raw;
+        }
+    } else {
+        autoDosisText = isOral ? `${takaranLbl} ${satuan}` : satuan;
+    }
+
+    let dosisText = '';
+    if (dosisInput.dataset.manualDosis === '1') {
+        dosisText = (dosisInput.value || '').trim() || autoDosisText;
+        if (dosisHint) {
+            dosisHint.className = 'dosis-efektif-hint text-warning';
+            dosisHint.innerHTML = `Manual (<a href="javascript:void(0)" onclick="resetAutoDosis(this)" style="color:var(--primary); text-decoration:underline;">Auto: ${escapeHtml(autoDosisText)}</a>)`;
+        }
+    } else {
+        dosisInput.value = autoDosisText;
+        dosisText = autoDosisText;
+        if (dosisHint) {
+            dosisHint.className = 'dosis-efektif-hint text-muted';
+            dosisHint.textContent = isOral
+                ? (strength ? `Otomatis (${takaranLbl} × ${strength.raw}) • bisa diedit` : 'Otomatis • bisa diedit')
+                : (strength ? `Sediaan ${strength.raw} • bisa diedit` : 'Pemakaian luar');
+        }
+    }
+
+    // 2. Gabungkan Aturan Pakai (Signa) terstruktur untuk disimpan & dicetak di Etiket
+    const waktuFinal = (waktuVal === 'custom') ? customVal : waktuVal;
+    let signaText = '';
+    if (frekVal === 'custom') {
+        signaText = customVal || (waktuFinal || 'Sesuai anjuran dokter');
+    } else if (frekVal === 'prn') {
+        const base = isOral ? `Bila perlu (${takaranLbl} ${satuan})` : 'Bila perlu';
+        signaText = waktuFinal ? `${base}, ${waktuFinal.charAt(0).toLowerCase() + waktuFinal.slice(1)}` : base;
+    } else if (/^\d+$/.test(frekVal)) {
+        const base = isOral ? `${frekVal}x${takaranLbl} ${satuan}` : `${frekVal}x sehari`;
+        signaText = waktuFinal ? `${base}, ${waktuFinal.charAt(0).toLowerCase() + waktuFinal.slice(1)}` : base;
+    } else {
+        signaText = waktuFinal || 'Sesuai anjuran dokter';
+    }
+    signaInput.value = signaText;
+
+    // 3. Tampilkan Live Preview Etiket Farmasi Standar Indonesia (R/ ... No. ... S: ...)
+    if (previewBox && previewTxt) {
+        const lamaPart = days > 0 ? ` &bull; Selama <strong>${days} hari</strong>` : '';
+        previewTxt.innerHTML = `<strong>R/ ${escapeHtml(nama)}</strong> &mdash; <strong>No. ${qty} ${escapeHtml(satuan)}</strong> &bull; <strong>S:</strong> ${escapeHtml(signaText)} <span class="badge badge-info" style="font-size:11px;">${escapeHtml(dosisText)}</span>${lamaPart}`;
+        previewBox.style.display = 'block';
+    }
+}
+
+function onTakaranChange(selectEl) {
+    const row = selectEl.closest('.resep-row');
+    // Saat dokter mengubah Sekali Pakai (mis. 1 -> 1/2 atau 2), perbarui dosis efektif & jumlah otomatis
+    const dosisInput = row.querySelector('.input-resep-dosis');
+    if (dosisInput) delete dosisInput.dataset.manualDosis;
+    onResepFormulaChange(selectEl);
+}
+
+function onDosisManualChange(inputEl) {
     const row = inputEl.closest('.resep-row');
-    recalcQtyFromSignaDays(row);
+    inputEl.dataset.manualDosis = '1';
+    syncResepSummary(row);
+    validasiSemuaStok();
+}
+
+function resetAutoDosis(linkEl) {
+    const row = linkEl.closest('.resep-row');
+    const dosisInput = row.querySelector('.input-resep-dosis');
+    if (dosisInput) delete dosisInput.dataset.manualDosis;
+    syncResepSummary(row);
+}
+
+function onResepFormulaChange(inputEl) {
+    const row = inputEl.closest('.resep-row');
+    // Setiap dokter mengubah Frekuensi / Takaran / Lama Hari, otomatis hitung ulang jumlahnya
+    recalcQtyFromFormula(row, true);
+    syncResepSummary(row);
     validasiSemuaStok();
     hitungSummaryBiaya();
 }
 
 function onQtyChange(inputEl) {
+    const row = inputEl.closest('.resep-row');
     inputEl.dataset.manualQty = '1';
+    recalcQtyFromFormula(row, false);
+    syncResepSummary(row);
     validasiSemuaStok();
     hitungSummaryBiaya();
 }
@@ -1143,6 +1628,8 @@ function gunakanSisaStok(btnEl) {
         catInput.value = existing ? `${existing}. ${noteText}` : noteText;
     }
 
+    recalcQtyFromFormula(row, false);
+    syncResepSummary(row);
     validasiSemuaStok();
     hitungSummaryBiaya();
 }
@@ -1179,15 +1666,16 @@ function validasiSemuaStok() {
 
         if (!sel || !sel.value) {
             alertBox.style.display = 'none';
-            // Cek jika user mengisi detail obat tapi lupa pilih obatnya
-            const dosis = (row.querySelector('input[name="resep_dosis[]"]').value || '').trim();
-            const signa = (row.querySelector('.input-signa').value || '').trim();
+            // Cek jika user mengisi detail dosis/aturan/hari/catatan tapi lupa pilih obatnya
+            const dosis = (row.querySelector('.input-resep-dosis').value || '').trim();
+            const frek = (row.querySelector('.select-frekuensi').value || '').trim();
+            const waktu = (row.querySelector('.select-waktu').value || '').trim();
             const lama = (row.querySelector('.input-lama-hari').value || '').trim();
             const cat = (row.querySelector('.input-resep-catatan').value || '').trim();
-            if ((dosis || signa || lama || cat) && !firstError) {
+            if ((dosis || frek || waktu || lama || cat) && !firstError) {
                 firstError = {
                     title: 'Obat Belum Dipilih',
-                    message: 'Ada baris resep yang sudah diisi dosis/aturan/catatannya, namun nama obatnya belum dipilih dari dropdown.'
+                    message: 'Ada baris resep yang sudah diisi dosis/aturan minum/lama hari/catatannya, namun nama obatnya belum dipilih dari dropdown.'
                 };
             }
             return;

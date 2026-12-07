@@ -73,11 +73,15 @@ try {
             ? format_kode_antrian($row['kode_antrian'] ?? null, (int)$row['nomor_antrian'], $ruang_rsp['prefix'])
             : '-';
 
+        $tgl_iso = !empty($row['created_at']) ? date('Y-m-d', strtotime($row['created_at'])) : ($row['tanggal_periksa'] ?? '');
         $data[] = [
             'id_resep'             => (int)$row['id_resep'],
             'id_rekam'             => (int)$row['id_rekam'],
             'status'               => $row['status'],
             'catatan'              => $row['catatan_apoteker'],
+            'tanggal_iso'          => $tgl_iso,
+            'tanggal'              => tanggal_indo($tgl_iso, true),
+            'tanggal_periksa'      => $row['tanggal_periksa'] ?? '',
             'waktu'                => waktu_indo($row['created_at']),
             'nomor_antrian'        => $row['nomor_antrian'] ?? '-',
             'kode_antrian_display' => $kode_ant_rsp,
@@ -86,8 +90,9 @@ try {
             'nama_pasien'     => $row['nama_pasien'],
             'no_rm'           => $row['no_rm'] ?? '-',
             'alergi_obat'     => $row['alergi_obat'] ?? '',
-            'nama_dokter'     => $row['nama_dokter'],
-            'spesialisasi'    => $row['spesialisasi'],
+            'nama_dokter'        => $row['nama_dokter'],
+            'spesialisasi'       => $row['spesialisasi'],
+            'spesialisasi_label' => format_spesialisasi_dokter($row['spesialisasi']),
             'total_item'      => count($items),
             'items'           => $items
         ];

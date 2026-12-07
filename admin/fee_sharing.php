@@ -27,7 +27,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
         fputcsv($output, [
             $row['id_dokter'],
             $row['nama_lengkap'],
-            $row['spesialisasi'],
+            format_spesialisasi_dokter($row['spesialisasi']),
             $periode,
             $row['total_ditangani'],
             $row['jumlah_pasien'],
@@ -75,11 +75,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Hitung langsung di server berdasarkan data lunas agar sinkron 100%
             $detail = get_fee_sharing_detail_pasien($pdo, $id_dokter, $periode);
+            if (empty($detail['dokter'])) {
+                throw new Exception('Data dokter tidak ditemukan.');
+            }
             $sum = $detail['summary'];
-            $persen = (float)($detail['dokter']['persen_fee'] ?? 0);
+            $persen_default = (float)($detail['dokter']['persen_fee'] ?? 0);
+            $persen_input_raw = isset($_POST['persen_fee']) && trim((string)$_POST['persen_fee']) !== ''
+                ? (float)$_POST['persen_fee']
+                : $persen_default;
+            if ($persen_input_raw < 0 || $persen_input_raw > 100) {
+                throw new Exception('Persentase bagi hasil harus berada di antara 0% hingga 100%.');
+            }
+            $persen = round($persen_input_raw, 2);
             $jml_pasien = (int)$sum['pasien_lunas'];
             $omset = (float)$sum['omset_lunas'];
-            $nominal = (float)$sum['nominal_fee_lunas'];
+            $nominal = round(($omset * $persen) / 100, 2);
+
+            if (!empty($_POST['update_master_persen'])) {
+                $stmt_mp = $pdo->prepare("UPDATE dokter SET persen_fee = ? WHERE id_dokter = ?");
+                $stmt_mp->execute([$persen, $id_dokter]);
+            }
 
             $stmt_chk = $pdo->prepare("SELECT id_fee FROM fee_sharing WHERE id_dokter = ? AND periode_bulan = ? ORDER BY id_fee DESC LIMIT 1");
             $stmt_chk->execute([$id_dokter, $periode]);
@@ -92,16 +107,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     WHERE id_fee = ?
                 ");
                 $stmt_upd->execute([$jml_pasien, $omset, $persen, $nominal, $existing_id]);
+                $aksi_label = 'diperbarui';
             } else {
                 $stmt_ins = $pdo->prepare("
                     INSERT INTO fee_sharing (id_dokter, periode_bulan, jumlah_pasien, total_pendapatan_tindakan, persen_fee, nominal_fee)
                     VALUES (?, ?, ?, ?, ?, ?)
                 ");
                 $stmt_ins->execute([$id_dokter, $periode, $jml_pasien, $omset, $persen, $nominal]);
+                $aksi_label = 'dikunci';
             }
 
-            catat_log($pdo, 'Kunci Fee Dokter', "Mengunci fee dokter #$id_dokter periode $periode (" . rupiah($nominal) . ")");
-            set_flash('success', 'Fee Berhasil Disimpan', 'Data fee sharing dokter untuk periode ini telah dikunci sesuai tagihan lunas.');
+            $nama_dok = $detail['dokter']['nama_lengkap'] ?? ('Dokter #' . $id_dokter);
+            catat_log($pdo, 'Kunci Fee Dokter', "Fee {$nama_dok} periode {$periode} {$aksi_label}: " . rupiah($nominal) . " ({$jml_pasien} pasien lunas, {$persen}%)");
+            set_flash(
+                'success',
+                $existing_id ? 'Fee Berhasil Diperbarui!' : 'Fee Berhasil Dikunci!',
+                "Fee {$nama_dok} periode {$periode} telah {$aksi_label} sebesar " . rupiah($nominal) . " ({$jml_pasien} pasien lunas, bagi hasil " . number_format($persen, 1) . "%)."
+            );
         }
     } catch (Exception $e) {
         set_flash('error', 'Gagal Memproses Data', $e->getMessage());
@@ -182,10 +204,13 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
             max-width: 100% !important;
         }
         .print-document-sheet {
-            display: block !important;
+            display: none !important;
             width: 100% !important;
             background: #FFFFFF !important;
             color: #0F172A !important;
+        }
+        .print-document-sheet.print-active {
+            display: block !important;
         }
         .print-document-sheet table {
             page-break-inside: auto;
@@ -360,6 +385,47 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
         font-size: 7.5pt;
         color: #64748B;
     }
+
+    /* Styling Tab Filter & Summary di Modal Rincian Pasien */
+    .rincian-summary-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 14px;
+    }
+    .rincian-summary-card {
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        padding: 10px 12px;
+        background: var(--surface-subtle);
+    }
+    .rincian-filter-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 12px;
+    }
+    .rincian-tab-btn {
+        border: 1px solid var(--border-color);
+        background: var(--surface-subtle);
+        color: var(--text-muted);
+        border-radius: 999px;
+        padding: 5px 13px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .rincian-tab-btn.is-active {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #FFFFFF;
+    }
+    @media (max-width: 680px) {
+        .rincian-summary-grid {
+            grid-template-columns: 1fr;
+        }
+    }
     </style>
 
     <!-- ================================================================= -->
@@ -424,7 +490,7 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                             <th class="text-end">Omset Tindakan</th>
                             <th class="text-center">Bagi Hasil (%)</th>
                             <th class="text-end">Nominal Fee Dokter</th>
-                            <th class="text-center" style="width:240px;">Aksi</th>
+                            <th class="text-center" style="width:270px;">Aksi</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -437,13 +503,14 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                                 $nominal_hitung = (float)$rf['nominal_fee'];
                                 $sudah_kunci = !empty($rf['id_fee']);
                                 $selisih_kunci = $sudah_kunci && abs((float)$rf['nominal_tersimpan'] - $nominal_hitung) >= 1;
+                                $locked_time_label = !empty($rf['locked_at']) ? date('d/m H:i', strtotime($rf['locked_at'])) : '';
                             ?>
                                 <tr>
                                     <td>
                                         <strong><?= e($rf['nama_lengkap']) ?></strong>
                                     </td>
                                     <td>
-                                        <div><?= e($rf['spesialisasi']) ?></div>
+                                        <div><?= e(format_spesialisasi_dokter($rf['spesialisasi'])) ?></div>
                                         <div class="text-muted" style="font-size:11px;">STR: <?= e($rf['no_str'] ?: '-') ?></div>
                                     </td>
                                     <td class="text-center font-bold">
@@ -469,27 +536,26 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                                     <td class="text-end font-bold" style="font-size:var(--text-base); color:var(--primary-teal);">
                                         <?= rupiah($nominal_hitung) ?>
                                         <?php if ($sudah_kunci): ?>
-                                            <div style="font-size:10px; color:<?= $selisih_kunci ? '#B45309' : 'var(--success)' ?>; font-weight:normal;">
+                                            <div style="font-size:10.5px; color:<?= $selisih_kunci ? '#B45309' : 'var(--success)' ?>; font-weight:600; margin-top:2px;">
                                                 <i class="bx bx-check-double"></i> Terkunci: <?= rupiah($rf['nominal_tersimpan']) ?>
+                                                <?php if ($selisih_kunci): ?>
+                                                    <span>(Perlu Update)</span>
+                                                <?php elseif ($locked_time_label): ?>
+                                                    <span class="text-muted" style="font-weight:400;">&bull; <?= e($locked_time_label) ?></span>
+                                                <?php endif; ?>
                                             </div>
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-center">
-                                        <div class="d-flex justify-content-center gap-1 flex-wrap">
-                                            <button type="button" class="btn btn-ghost btn-sm text-info" onclick='bukaModalRincian(<?= (int)$rf["id_dokter"] ?>)' title="Lihat Rincian Pasien">
-                                                <i class="bx bx-list-ul" style="font-size:18px;"></i> Rincian
+                                        <div class="d-flex justify-content-center gap-1 flex-wrap" style="white-space:nowrap;">
+                                            <button type="button" class="btn btn-ghost btn-sm text-info" onclick="bukaModalRincian(<?= (int)$rf['id_dokter'] ?>)" title="Lihat Rincian Pasien Lunas &amp; Belum Bayar">
+                                                <i class="bx bx-list-ul" style="font-size:17px;"></i> Rincian
                                             </button>
-                                            <form method="POST" class="d-inline">
-                                                <?= csrf_field() ?>
-                                                <input type="hidden" name="action" value="kunci_fee">
-                                                <input type="hidden" name="periode" value="<?= e($periode) ?>">
-                                                <input type="hidden" name="id_dokter" value="<?= $rf['id_dokter'] ?>">
-                                                <button type="submit" class="btn btn-ghost btn-sm text-primary" title="Kunci / Perbarui ke Buku Kas">
-                                                    <i class="bx bx-lock-alt" style="font-size:18px;"></i> <?= $sudah_kunci ? 'Update' : 'Kunci' ?>
-                                                </button>
-                                            </form>
-                                            <button type="button" class="btn btn-ghost btn-sm text-warning" onclick='bukaModalSlip(<?= json_encode($rf) ?>, <?= $nominal_hitung ?>, "<?= $periode ?>")' title="Lihat & Cetak Slip">
-                                                <i class="bx bx-printer" style="font-size:18px;"></i> Slip
+                                            <button type="button" class="btn btn-ghost btn-sm text-primary" onclick="bukaModalKunci(<?= (int)$rf['id_dokter'] ?>)" title="Kunci / Perbarui Nominal Fee ke Pembukuan">
+                                                <i class="bx <?= $sudah_kunci ? 'bx-refresh' : 'bx-lock-alt' ?>" style="font-size:17px;"></i> <?= $sudah_kunci ? 'Update' : 'Kunci' ?>
+                                            </button>
+                                            <button type="button" class="btn btn-ghost btn-sm text-warning" onclick="bukaModalSlip(<?= (int)$rf['id_dokter'] ?>)" title="Lihat &amp; Cetak Slip Jasa Medis">
+                                                <i class="bx bx-printer" style="font-size:17px;"></i> Slip
                                             </button>
                                         </div>
                                     </td>
@@ -537,7 +603,7 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                                     <strong>Balasan Admin:</strong> <?= nl2br(e($k['balasan_admin'])) ?>
                                 </div>
                             <?php endif; ?>
-                            <form method="POST" class="d-flex gap-2 align-items-center mt-2 flex-wrap">
+                            <form method="POST" action="<?= base_url('admin/fee_sharing.php?periode=' . urlencode($periode)) ?>" class="d-flex gap-2 align-items-center mt-2 flex-wrap">
                                 <?= csrf_field() ?>
                                 <input type="hidden" name="action" value="tanggapi_komplain">
                                 <input type="hidden" name="periode" value="<?= e($periode) ?>">
@@ -557,7 +623,7 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
     <!-- ================================================================= -->
     <!-- 2. LEMBAR DOKUMEN CETAK RESMI: REKAPITULASI FEE SHARING (A4 FORMAL)-->
     <!-- ================================================================= -->
-    <div id="print-rekap-area" class="print-document-sheet">
+    <div id="print-rekap-area" class="print-document-sheet print-active">
         <!-- Kop Surat Resmi -->
         <div class="print-kop-surat">
             <div class="print-kop-brand">
@@ -623,9 +689,9 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                 ?>
                 <tr>
                     <td class="text-center"><?= $no++ ?></td>
-                    <td><strong>Dr. <?= e($rf['nama_lengkap']) ?></strong></td>
+                    <td><strong><?= e(format_nama_dokter($rf['nama_lengkap'])) ?></strong></td>
                     <td>
-                        <div><?= e($rf['spesialisasi']) ?></div>
+                        <div><?= e(format_spesialisasi_dokter($rf['spesialisasi'])) ?></div>
                         <div style="font-size:7.5pt; color:#64748B;">STR: <?= e($rf['no_str'] ?: '-') ?></div>
                     </td>
                     <td class="text-center font-bold"><?= (int)$rf['jumlah_pasien'] ?></td>
@@ -688,13 +754,13 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
     <!-- ================================================================= -->
     <!-- 3. MODAL & DOKUMEN CETAK SLIP FEE INDIVIDUAL DOKTER              -->
     <!-- ================================================================= -->
-    <div id="modal-slip" class="modal-backdrop no-print" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
-        <div class="card p-4" style="max-width:540px; width:92%; background:var(--surface); border-radius:12px; box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);" id="modal-slip-card">
+    <div id="modal-slip" class="modal-backdrop no-print" onclick="if(event.target===this) tutupModalSlip()" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.6); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
+        <div class="card p-4" style="max-width:560px; width:92%; max-height:90vh; overflow-y:auto; background:var(--surface); border-radius:12px; box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);" id="modal-slip-card">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h4 style="margin:0; font-family:var(--font-heading); color:var(--primary-teal);">
                     <i class="bx bx-receipt"></i> Slip Jasa Medis Dokter
                 </h4>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="tutupModalSlip()">&times;</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="tutupModalSlip()" style="font-size:20px;">&times;</button>
             </div>
 
             <!-- Preview Slip di Modal -->
@@ -716,12 +782,20 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                     <strong id="slip-periode">-</strong>
                 </div>
                 <div class="d-flex justify-content-between mb-2">
-                    <span class="text-muted">Jumlah Pasien Ditangani:</span>
+                    <span class="text-muted">Status Pembukuan:</span>
+                    <span id="slip-status-kunci">-</span>
+                </div>
+                <div class="d-flex justify-content-between mb-2">
+                    <span class="text-muted">Pasien Lunas / Total Ditangani:</span>
                     <span id="slip-pasien">-</span>
                 </div>
                 <div class="d-flex justify-content-between mb-2">
-                    <span class="text-muted">Total Omset Tindakan Medis:</span>
+                    <span class="text-muted">Total Omset Tindakan (Lunas):</span>
                     <strong id="slip-omset">-</strong>
+                </div>
+                <div class="d-flex justify-content-between mb-2" id="slip-pending-row" style="display:none;">
+                    <span class="text-muted">Omset Pending (Belum Bayar):</span>
+                    <span style="color:#B45309; font-weight:600;" id="slip-pending">-</span>
                 </div>
                 <div class="d-flex justify-content-between mb-2">
                     <span class="text-muted">Porsi Bagi Hasil Dokter:</span>
@@ -733,17 +807,22 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                 </div>
             </div>
 
-            <div class="d-flex justify-content-end gap-2">
-                <button type="button" class="btn btn-secondary" onclick="tutupModalSlip()">Tutup</button>
-                <button type="button" class="btn btn-primary" onclick="cetakSlipIndividual()">
-                    <i class="bx bx-printer"></i> Cetak Dokumen Slip (PDF)
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <button type="button" class="btn btn-ghost btn-sm text-info" onclick="bukaRincianDariSlip()">
+                    <i class="bx bx-list-ul"></i> Lihat Rincian Pasien
                 </button>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="tutupModalSlip()">Tutup</button>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="cetakSlipIndividual()">
+                        <i class="bx bx-printer"></i> Cetak Dokumen Slip (PDF)
+                    </button>
+                </div>
             </div>
         </div>
     </div>
 
     <!-- Lembar Cetak Slip Individual (Khusus Print) -->
-    <div id="print-slip-sheet" class="print-document-sheet" style="display:none;">
+    <div id="print-slip-sheet" class="print-document-sheet">
         <div class="print-kop-surat">
             <div class="print-kop-brand">
                 <div style="width:48px; height:48px; border-radius:50%; background:var(--primary-teal); color:#fff; display:flex; align-items:center; justify-content:center; font-size:24px;">
@@ -762,19 +841,19 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
             </div>
         </div>
 
-        <div class="print-report-title" style="margin-bottom:20px;">
+        <div class="print-report-title" style="margin-bottom:16px;">
             <h2>SLIP PENGHASILAN JASA MEDIS DOKTER GIGI</h2>
             <div class="sub-periode" id="print-slip-periode-title">-</div>
         </div>
 
-        <table class="table-formal-print" style="margin-bottom:20px;">
+        <table class="table-formal-print" style="margin-bottom:16px;">
             <tbody>
                 <tr>
-                    <td style="width:200px; background:#F8FAFC;"><strong>Nama Dokter Gigi</strong></td>
+                    <td style="width:210px; background:#F8FAFC;"><strong>Nama Dokter Gigi</strong></td>
                     <td id="print-slip-nama"><strong>-</strong></td>
                 </tr>
                 <tr>
-                    <td style="background:#F8FAFC;"><strong>Spesialisasi & STR</strong></td>
+                    <td style="background:#F8FAFC;"><strong>Spesialisasi &amp; STR</strong></td>
                     <td id="print-slip-spesialis">-</td>
                 </tr>
                 <tr>
@@ -782,7 +861,7 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                     <td id="print-slip-periode">-</td>
                 </tr>
                 <tr>
-                    <td style="background:#F8FAFC;"><strong>Total Pasien Dilayani</strong></td>
+                    <td style="background:#F8FAFC;"><strong>Total Pasien Lunas / Ditangani</strong></td>
                     <td id="print-slip-pasien">-</td>
                 </tr>
                 <tr>
@@ -800,8 +879,11 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
             </tbody>
         </table>
 
-        <div class="print-legal-note" style="margin-bottom:40px;">
-            Bukti pembayaran jasa medis dokter ini sah dan telah diverifikasi oleh bagian akuntansi & keuangan klinik DENTARA berdasarkan data rekam medis terverifikasi.
+        <!-- Rincian Pasien Lunas pada Slip Cetak -->
+        <div id="print-slip-rincian-wrap" style="margin-bottom:16px;"></div>
+
+        <div class="print-legal-note" style="margin-bottom:32px;">
+            Bukti pembayaran jasa medis dokter ini sah dan telah diverifikasi oleh bagian akuntansi &amp; keuangan klinik DENTARA berdasarkan data rekam medis dan pembayaran lunas yang terverifikasi.
         </div>
 
         <div class="print-sign-area">
@@ -810,7 +892,7 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                 <div class="print-sign-role">Bagian Keuangan Klinik</div>
                 <div class="print-sign-space" style="height:70px;"></div>
                 <div class="print-sign-name">Cindy Claudia, S.Ak</div>
-                <div class="print-sign-role">Finance & Accounting Staff</div>
+                <div class="print-sign-role">Finance &amp; Accounting Staff</div>
             </div>
 
             <div class="print-sign-box" style="width:220px;">
@@ -818,63 +900,203 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                 <div class="print-sign-role">Dokter Gigi Bersangkutan</div>
                 <div class="print-sign-space" style="height:70px;"></div>
                 <div class="print-sign-name" id="print-slip-sign-doctor">-</div>
-                <div class="print-sign-role">Dokter Spesialis / Umum</div>
+                <div class="print-sign-role">Dokter Gigi / Spesialis</div>
             </div>
         </div>
     </div>
 
     <!-- ================================================================= -->
-    <!-- 4. MODAL RINCIAN PASIEN PER DOKTER (TRANSPARANSI AUDIT)          -->
+    <!-- 4. MODAL RINCIAN PASIEN PER DOKTER (LUNAS & BELUM BAYAR)         -->
     <!-- ================================================================= -->
-    <div id="modal-rincian-pasien" class="modal-backdrop no-print" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
-        <div class="card p-4" style="max-width:960px; width:95%; max-height:88vh; overflow-y:auto; background:var(--surface); border-radius:12px;">
+    <div id="modal-rincian-pasien" class="modal-backdrop no-print" onclick="if(event.target===this) tutupModalRincian()" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
+        <div class="card p-4" style="max-width:980px; width:95%; max-height:88vh; overflow-y:auto; background:var(--surface); border-radius:12px;">
             <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
                 <div>
                     <h4 style="margin:0; font-family:var(--font-heading); color:var(--primary-teal);" id="rincian-modal-title">Rincian Pasien Dokter</h4>
                     <div class="text-muted" style="font-size:12px;" id="rincian-modal-subtitle"></div>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="tutupModalRincian()">&times;</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="tutupModalRincian()" style="font-size:20px;">&times;</button>
             </div>
             <div id="rincian-modal-body"></div>
-            <div class="d-flex justify-content-end mt-3">
+            <div class="d-flex justify-content-end gap-2 mt-3">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="tutupModalRincian()">Tutup</button>
             </div>
         </div>
     </div>
 
-    <!-- SCRIPT CETAK KONTROL DEDIKASI -->
+    <!-- ================================================================= -->
+    <!-- 5. MODAL KUNCI / UPDATE FEE DOKTER                               -->
+    <!-- ================================================================= -->
+    <div id="modal-kunci-fee" class="modal-backdrop no-print" onclick="if(event.target===this) tutupModalKunci()" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.65); z-index:9999; align-items:center; justify-content:center; backdrop-filter:blur(3px);">
+        <div class="card p-4" style="max-width:540px; width:92%; background:var(--surface); border-radius:12px; box-shadow:0 20px 25px -5px rgba(0,0,0,0.15);">
+            <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-2">
+                <h4 style="margin:0; font-family:var(--font-heading); color:var(--primary-teal);" id="kunci-modal-title">
+                    <i class="bx bx-lock-alt"></i> Kunci / Update Fee Dokter
+                </h4>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="tutupModalKunci()" style="font-size:20px;">&times;</button>
+            </div>
+
+            <form method="POST" action="<?= base_url('admin/fee_sharing.php?periode=' . urlencode($periode)) ?>" id="form-kunci-fee">
+                <?= csrf_field() ?>
+                <input type="hidden" name="action" value="kunci_fee">
+                <input type="hidden" name="periode" value="<?= e($periode) ?>">
+                <input type="hidden" name="id_dokter" id="kunci-id-dokter" value="">
+
+                <div class="p-3 rounded mb-3" style="background:var(--surface-subtle); border:1px solid var(--border-color); font-size:13px;">
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Dokter Gigi:</span>
+                        <strong id="kunci-nama-dokter">-</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Periode:</span>
+                        <strong><?= e(tanggal_indo($periode . '-01')) ?> (<?= e($periode) ?>)</strong>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Pasien Lunas / Belum Bayar:</span>
+                        <span id="kunci-pasien-info">-</span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1">
+                        <span class="text-muted">Omset Tindakan (Lunas):</span>
+                        <strong id="kunci-omset">-</strong>
+                    </div>
+                    <div class="d-flex justify-content-between" id="kunci-prev-row" style="display:none; border-top:1px dashed var(--border-color); padding-top:6px; margin-top:6px;">
+                        <span class="text-muted">Terkunci Sebelumnya:</span>
+                        <strong id="kunci-prev-val" style="color:#B45309;">-</strong>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label font-bold" style="font-size:13px;">Persentase Bagi Hasil Dokter (%)</label>
+                    <div class="d-flex align-items-center gap-2">
+                        <input type="number" name="persen_fee" id="kunci-persen-input" class="form-control" step="0.5" min="0" max="100" required oninput="hitungPreviewKunci()" style="max-width:130px;">
+                        <span class="font-bold text-muted">%</span>
+                        <div style="margin-left:auto; text-align:right;">
+                            <div style="font-size:11px; color:var(--text-muted);">Nominal Fee Baru</div>
+                            <div style="font-size:18px; font-weight:800; color:var(--primary-teal);" id="kunci-nominal-preview">Rp 0</div>
+                        </div>
+                    </div>
+                    <label class="d-flex align-items-center gap-2 mt-2 mb-0" style="font-size:12px; color:var(--text-muted); cursor:pointer;">
+                        <input type="checkbox" name="update_master_persen" id="kunci-update-master" value="1">
+                        <span>Simpan juga sebagai persentase default di profil dokter ini</span>
+                    </label>
+                </div>
+
+                <div class="alert alert-info p-2 mb-3" style="font-size:12px;">
+                    <i class="bx bx-info-circle"></i> Hanya tindakan dari pasien berstatus <strong>Lunas</strong> yang dihitung masuk pembukuan fee. Pasien yang belum bayar akan otomatis masuk saat Anda klik <strong>Update</strong> setelah kasir melunasinya.
+                </div>
+
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="tutupModalKunci()">Batal</button>
+                    <button type="submit" class="btn btn-primary btn-sm" id="kunci-submit-btn">
+                        <i class="bx bx-lock-alt"></i> Simpan &amp; Kunci Fee
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- SCRIPT KONTROL MODAL, RINCIAN PASIEN, UPDATE FEE, & CETAK -->
     <script>
-    var REKAP_FEE_DATA = <?= json_encode($rekap_fee) ?>;
+    var REKAP_FEE_DATA = <?= json_encode($rekap_fee, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var FEE_PERIODE = <?= json_encode($periode) ?>;
+    var FEE_PERIODE_LABEL = <?= json_encode(tanggal_indo($periode . '-01')) ?>;
     var activeDoctorData = null;
+    var activeRincianDoc = null;
+    var activeRincianFilter = 'semua';
+    var activeKunciDoc = null;
 
     function escHtml(str) {
         return String(str ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
     }
 
-    function bukaModalRincian(idDokter) {
-        const doc = REKAP_FEE_DATA.find(d => Number(d.id_dokter) === Number(idDokter));
+    function formatRupiah(val) {
+        return 'Rp ' + Math.round(Number(val) || 0).toLocaleString('id-ID');
+    }
+
+    function formatTanggalRingkas(isoDate) {
+        if (!isoDate) return '-';
+        const parts = String(isoDate).split('-');
+        if (parts.length !== 3) return isoDate;
+        const bln = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+        const m = parseInt(parts[1], 10) - 1;
+        return `${parseInt(parts[2], 10)} ${bln[m] || parts[1]} ${parts[0]}`;
+    }
+
+    function openFeeModal(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.display = 'flex';
+        el.classList.add('is-open');
+        document.body.style.overflow = 'hidden';
+    }
+
+    function closeFeeModal(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.remove('is-open');
+        el.style.display = 'none';
+        document.body.style.overflow = '';
+    }
+
+    function renderRincianTable(filterMode) {
+        activeRincianFilter = filterMode || 'semua';
+        const doc = activeRincianDoc;
         if (!doc) return;
 
-        document.getElementById('rincian-modal-title').innerText = 'Rincian Pasien — ' + doc.nama_lengkap;
-        document.getElementById('rincian-modal-subtitle').innerText =
-            `Periode <?= e($periode) ?> • ${doc.jumlah_pasien} Lunas dari ${doc.total_ditangani} Pasien Ditangani • Fee ${doc.persen_fee}%`;
+        const allItems = doc.detail_pasien || [];
+        const lunasItems = allItems.filter(it => !!it.is_lunas);
+        const belumItems = allItems.filter(it => !it.is_lunas);
 
-        const items = doc.detail_pasien || [];
-        let html = '';
+        let items = allItems;
+        if (activeRincianFilter === 'lunas') items = lunasItems;
+        else if (activeRincianFilter === 'belum') items = belumItems;
+
+        let html = `
+            <div class="rincian-summary-grid">
+                <div class="rincian-summary-card">
+                    <div style="font-size:11px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Total Ditangani</div>
+                    <div style="font-size:20px; font-weight:800;">${doc.total_ditangani} Pasien</div>
+                    <div style="font-size:11.5px; color:var(--text-muted);">Bagi hasil ${Number(doc.persen_fee).toFixed(1)}%</div>
+                </div>
+                <div class="rincian-summary-card" style="border-left:4px solid var(--success);">
+                    <div style="font-size:11px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Sudah Bayar (Lunas)</div>
+                    <div style="font-size:20px; font-weight:800; color:var(--success);">${doc.jumlah_pasien} Pasien</div>
+                    <div style="font-size:11.5px; color:var(--text-main);">Omset ${formatRupiah(doc.omset_tindakan)} &bull; Fee <strong class="text-primary">${formatRupiah(doc.nominal_fee)}</strong></div>
+                </div>
+                <div class="rincian-summary-card" style="border-left:4px solid #F59E0B;">
+                    <div style="font-size:11px; color:var(--text-muted); font-weight:700; text-transform:uppercase;">Belum Bayar (Pending)</div>
+                    <div style="font-size:20px; font-weight:800; color:#B45309;">${doc.pasien_belum_lunas} Pasien</div>
+                    <div style="font-size:11.5px; color:var(--text-main);">Omset ${formatRupiah(doc.omset_pending)} &bull; Potensi <strong>${formatRupiah(doc.nominal_fee_pending)}</strong></div>
+                </div>
+            </div>
+
+            <div class="rincian-filter-tabs">
+                <button type="button" class="rincian-tab-btn ${activeRincianFilter === 'semua' ? 'is-active' : ''}" onclick="renderRincianTable('semua')">
+                    Semua Pasien (${allItems.length})
+                </button>
+                <button type="button" class="rincian-tab-btn ${activeRincianFilter === 'lunas' ? 'is-active' : ''}" onclick="renderRincianTable('lunas')">
+                    Sudah Bayar / Lunas (${lunasItems.length})
+                </button>
+                <button type="button" class="rincian-tab-btn ${activeRincianFilter === 'belum' ? 'is-active' : ''}" onclick="renderRincianTable('belum')">
+                    Belum Bayar (${belumItems.length})
+                </button>
+            </div>
+        `;
+
         if (!items.length) {
-            html = '<div class="text-center py-4 text-muted">Belum ada pasien ditangani pada periode ini.</div>';
+            html += `<div class="text-center py-4 text-muted" style="border:1px dashed var(--border-color); border-radius:10px;">Tidak ada data pasien pada kategori ini untuk periode ${escHtml(FEE_PERIODE)}.</div>`;
         } else {
-            html = `
+            html += `
                 <div class="table-responsive">
                     <table class="table table-sm mb-0" style="font-size:13px;">
                         <thead>
                             <tr>
-                                <th>Tanggal</th>
-                                <th>Pasien</th>
-                                <th>Tindakan</th>
-                                <th class="text-center">Status Tagihan</th>
-                                <th class="text-end">Omset</th>
-                                <th class="text-end">Fee (${doc.persen_fee}%)</th>
+                                <th style="width:105px;">Tanggal</th>
+                                <th>Pasien &amp; No. RM</th>
+                                <th>Tindakan Medis</th>
+                                <th class="text-center">Status Bayar</th>
+                                <th class="text-end">Omset Tindakan</th>
+                                <th class="text-end">Fee (${Number(doc.persen_fee).toFixed(1)}%)</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -884,19 +1106,23 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                     ? it.tindakan_list.map(t => `${escHtml(t.nama_layanan)}${t.nomor_gigi ? ' (#' + escHtml(t.nomor_gigi) + ')' : ''} &times;${t.jumlah}`).join('<br>')
                     : '<span class="text-muted">Konsultasi saja (Tanpa tindakan)</span>';
                 const statusBadge = it.is_lunas
-                    ? `<span class="badge badge-success">Lunas</span>${it.no_kuitansi ? '<div style="font-size:10px;" class="text-muted">' + escHtml(it.no_kuitansi) + '</div>' : ''}`
+                    ? `<span class="badge badge-success">Sudah Bayar (Lunas)</span>${it.no_kuitansi ? '<div style="font-size:10.5px;" class="text-muted mt-1">' + escHtml(it.no_kuitansi) + '</div>' : ''}`
                     : (it.status_tagihan === 'belum_bayar'
-                        ? '<span class="badge badge-warning">Belum Bayar</span>'
+                        ? '<span class="badge badge-warning">Belum Bayar</span><div style="font-size:10.5px; color:#B45309; margin-top:2px;">Menunggu kasir</div>'
                         : '<span class="badge badge-secondary">Tanpa Tagihan</span>');
-                const feeColor = it.masuk_fee ? 'var(--primary-teal)' : (it.nominal_fee > 0 && !it.is_lunas ? 'var(--accent-orange)' : 'var(--text-muted)');
+                const feeColor = it.masuk_fee ? 'var(--primary-teal)' : (it.nominal_fee > 0 && !it.is_lunas ? '#B45309' : 'var(--text-muted)');
+                const feeSub = (!it.is_lunas && it.nominal_fee > 0) ? '<div style="font-size:10px; color:#B45309;">(Pending)</div>' : '';
                 html += `
-                    <tr>
-                        <td>${escHtml(it.tanggal_periksa)}</td>
-                        <td><strong>${escHtml(it.nama_pasien)}</strong><div style="font-size:11px;" class="text-muted">${escHtml(it.no_rm || '-')}</div></td>
+                    <tr style="${!it.is_lunas ? 'background:rgba(245,158,11,0.05);' : ''}">
+                        <td style="white-space:nowrap;">${escHtml(formatTanggalRingkas(it.tanggal_periksa))}</td>
+                        <td>
+                            <strong>${escHtml(it.nama_pasien)}</strong>
+                            <div style="font-size:11px;" class="text-muted">${escHtml(it.no_rm || '-')}${it.kode_booking ? ' &bull; ' + escHtml(it.kode_booking) : ''}</div>
+                        </td>
                         <td>${tindakanList}</td>
                         <td class="text-center">${statusBadge}</td>
-                        <td class="text-end">Rp ${Math.round(it.omset_tindakan).toLocaleString('id-ID')}</td>
-                        <td class="text-end"><strong style="color:${feeColor};">Rp ${Math.round(it.nominal_fee).toLocaleString('id-ID')}</strong></td>
+                        <td class="text-end" style="white-space:nowrap;">${formatRupiah(it.omset_tindakan)}</td>
+                        <td class="text-end" style="white-space:nowrap;"><strong style="color:${feeColor};">${formatRupiah(it.nominal_fee)}</strong>${feeSub}</td>
                     </tr>
                 `;
             });
@@ -904,10 +1130,21 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
                         </tbody>
                         <tfoot>
                             <tr style="font-weight:800; background:var(--surface-subtle);">
-                                <td colspan="4" class="text-end">TOTAL LUNAS (MASUK FEE):</td>
-                                <td class="text-end">Rp ${Math.round(doc.omset_tindakan).toLocaleString('id-ID')}</td>
-                                <td class="text-end text-primary">Rp ${Math.round(doc.nominal_fee).toLocaleString('id-ID')}</td>
+                                <td colspan="4" class="text-end">TOTAL SUDAH BAYAR / LUNAS (MASUK FEE):</td>
+                                <td class="text-end" style="white-space:nowrap;">${formatRupiah(doc.omset_tindakan)}</td>
+                                <td class="text-end text-primary" style="white-space:nowrap;">${formatRupiah(doc.nominal_fee)}</td>
                             </tr>
+            `;
+            if (Number(doc.omset_pending) > 0 || Number(doc.pasien_belum_lunas) > 0) {
+                html += `
+                            <tr style="font-weight:700; background:rgba(245,158,11,0.08); color:#92400E;">
+                                <td colspan="4" class="text-end">TOTAL BELUM BAYAR / PENDING (${doc.pasien_belum_lunas} Pasien):</td>
+                                <td class="text-end" style="white-space:nowrap;">${formatRupiah(doc.omset_pending)}</td>
+                                <td class="text-end" style="white-space:nowrap;">${formatRupiah(doc.nominal_fee_pending)}</td>
+                            </tr>
+                `;
+            }
+            html += `
                         </tfoot>
                     </table>
                 </div>
@@ -915,63 +1152,214 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
         }
 
         document.getElementById('rincian-modal-body').innerHTML = html;
-        document.getElementById('modal-rincian-pasien').style.display = 'flex';
+    }
+
+    function bukaModalRincian(idDokter) {
+        const doc = REKAP_FEE_DATA.find(d => Number(d.id_dokter) === Number(idDokter));
+        if (!doc) return;
+
+        activeRincianDoc = doc;
+        document.getElementById('rincian-modal-title').innerText = 'Rincian Pasien — ' + doc.nama_lengkap;
+        document.getElementById('rincian-modal-subtitle').innerText =
+            `Periode ${FEE_PERIODE_LABEL} (${FEE_PERIODE}) • ${doc.jumlah_pasien} Sudah Bayar & ${doc.pasien_belum_lunas} Belum Bayar • Bagi Hasil ${Number(doc.persen_fee).toFixed(1)}%`;
+
+        renderRincianTable('semua');
+        openFeeModal('modal-rincian-pasien');
     }
 
     function tutupModalRincian() {
-        document.getElementById('modal-rincian-pasien').style.display = 'none';
+        closeFeeModal('modal-rincian-pasien');
+    }
+
+    function bukaModalKunci(idDokter) {
+        const doc = REKAP_FEE_DATA.find(d => Number(d.id_dokter) === Number(idDokter));
+        if (!doc) return;
+
+        activeKunciDoc = doc;
+        const sudahKunci = !!doc.id_fee;
+        document.getElementById('kunci-modal-title').innerHTML = sudahKunci
+            ? '<i class="bx bx-refresh"></i> Update Fee Terkunci Dokter'
+            : '<i class="bx bx-lock-alt"></i> Kunci Fee Dokter ke Pembukuan';
+        document.getElementById('kunci-id-dokter').value = doc.id_dokter;
+        document.getElementById('kunci-nama-dokter').innerText = doc.nama_lengkap;
+        document.getElementById('kunci-pasien-info').innerHTML =
+            `<span class="badge badge-success">${doc.jumlah_pasien} Lunas</span> <span class="badge badge-warning">${doc.pasien_belum_lunas} Belum Bayar</span>`;
+        document.getElementById('kunci-omset').innerText = formatRupiah(doc.omset_tindakan);
+
+        const prevRow = document.getElementById('kunci-prev-row');
+        if (sudahKunci) {
+            prevRow.style.display = 'flex';
+            const tglKunci = doc.locked_at ? ` (${doc.locked_at})` : '';
+            document.getElementById('kunci-prev-val').innerText = formatRupiah(doc.nominal_tersimpan) + tglKunci;
+        } else {
+            prevRow.style.display = 'none';
+        }
+
+        const persenInput = document.getElementById('kunci-persen-input');
+        persenInput.value = Number(doc.persen_fee || 0).toFixed(1);
+        document.getElementById('kunci-update-master').checked = false;
+        document.getElementById('kunci-submit-btn').innerHTML = sudahKunci
+            ? '<i class="bx bx-check-double"></i> Perbarui Fee Terkunci'
+            : '<i class="bx bx-lock-alt"></i> Simpan &amp; Kunci Fee';
+
+        hitungPreviewKunci();
+        openFeeModal('modal-kunci-fee');
+    }
+
+    function hitungPreviewKunci() {
+        if (!activeKunciDoc) return;
+        const persen = Math.max(0, Math.min(100, parseFloat(document.getElementById('kunci-persen-input').value || '0') || 0));
+        const nominal = (Number(activeKunciDoc.omset_tindakan || 0) * persen) / 100;
+        document.getElementById('kunci-nominal-preview').innerText = formatRupiah(nominal);
+    }
+
+    function tutupModalKunci() {
+        closeFeeModal('modal-kunci-fee');
     }
 
     function cetakRekapLaporan() {
-        document.getElementById('print-rekap-area').style.display = 'block';
-        document.getElementById('print-slip-sheet').style.display = 'none';
+        const rekapEl = document.getElementById('print-rekap-area');
+        const slipEl = document.getElementById('print-slip-sheet');
+        if (slipEl) slipEl.classList.remove('print-active');
+        if (rekapEl) rekapEl.classList.add('print-active');
         window.print();
     }
 
-    function bukaModalSlip(rf, nominal, periode) {
-        activeDoctorData = { rf, nominal, periode };
+    function bukaModalSlip(idDokter) {
+        const rf = REKAP_FEE_DATA.find(d => Number(d.id_dokter) === Number(idDokter));
+        if (!rf) return;
 
-        document.getElementById('slip-nama').innerText = 'Dr. ' + rf.nama_lengkap;
-        document.getElementById('slip-spesialis').innerText = rf.spesialisasi;
+        const nominal = Number(rf.nominal_fee || 0);
+        activeDoctorData = { rf, nominal, periode: FEE_PERIODE };
+
+        const namaDok = /^(drg?\.?|prof\.?)\s+/i.test(rf.nama_lengkap || '') ? rf.nama_lengkap : ('drg. ' + (rf.nama_lengkap || ''));
+        const spDok = ['Dokter Gigi', 'Umum', ''].includes(rf.spesialisasi || '') ? 'Dokter Gigi' : ('Spesialis ' + rf.spesialisasi);
+
+        document.getElementById('slip-nama').innerText = namaDok;
+        document.getElementById('slip-spesialis').innerText = spDok;
         document.getElementById('slip-str').innerText = rf.no_str ? rf.no_str : '-';
-        document.getElementById('slip-periode').innerText = periode;
-        document.getElementById('slip-pasien').innerText = rf.jumlah_pasien + ' Pasien';
-        document.getElementById('slip-omset').innerText = 'Rp ' + Math.round(rf.omset_tindakan).toLocaleString('id-ID');
-        document.getElementById('slip-persen').innerText = rf.persen_fee + ' %';
-        document.getElementById('slip-nominal').innerText = 'Rp ' + Math.round(nominal).toLocaleString('id-ID');
+        document.getElementById('slip-periode').innerText = `${FEE_PERIODE_LABEL} (${FEE_PERIODE})`;
+        document.getElementById('slip-status-kunci').innerHTML = rf.id_fee
+            ? `<span class="badge badge-success">Terkunci (${formatRupiah(rf.nominal_tersimpan)})</span>`
+            : '<span class="badge badge-warning">Draft (Belum Dikunci)</span>';
+        document.getElementById('slip-pasien').innerText = `${rf.jumlah_pasien} Lunas / ${rf.total_ditangani} Total Ditangani`;
+        document.getElementById('slip-omset').innerText = formatRupiah(rf.omset_tindakan);
 
-        document.getElementById('modal-slip').style.display = 'flex';
+        const pendingRow = document.getElementById('slip-pending-row');
+        if (Number(rf.omset_pending) > 0 || Number(rf.pasien_belum_lunas) > 0) {
+            pendingRow.style.display = 'flex';
+            document.getElementById('slip-pending').innerText = `${formatRupiah(rf.omset_pending)} (${rf.pasien_belum_lunas} pasien blm bayar)`;
+        } else {
+            pendingRow.style.display = 'none';
+        }
+
+        document.getElementById('slip-persen').innerText = Number(rf.persen_fee).toFixed(1) + ' %';
+        document.getElementById('slip-nominal').innerText = formatRupiah(nominal);
+
+        openFeeModal('modal-slip');
+    }
+
+    function bukaRincianDariSlip() {
+        if (!activeDoctorData) return;
+        const idDok = activeDoctorData.rf.id_dokter;
+        tutupModalSlip();
+        bukaModalRincian(idDok);
     }
 
     function tutupModalSlip() {
-        document.getElementById('modal-slip').style.display = 'none';
+        closeFeeModal('modal-slip');
     }
 
     function cetakSlipIndividual() {
         if (!activeDoctorData) return;
         const { rf, nominal, periode } = activeDoctorData;
 
-        document.getElementById('print-slip-periode-title').innerText = 'Periode Pembukuan: ' + periode;
-        document.getElementById('print-slip-nama').innerText = 'Dr. ' + rf.nama_lengkap;
-        document.getElementById('print-slip-spesialis').innerText = rf.spesialisasi + ' (STR: ' + (rf.no_str || '-') + ')';
-        document.getElementById('print-slip-periode').innerText = periode;
-        document.getElementById('print-slip-pasien').innerText = rf.jumlah_pasien + ' Pasien';
-        document.getElementById('print-slip-omset').innerText = 'Rp ' + Math.round(rf.omset_tindakan).toLocaleString('id-ID');
-        document.getElementById('print-slip-persen').innerText = rf.persen_fee + ' %';
-        document.getElementById('print-slip-nominal').innerText = 'Rp ' + Math.round(nominal).toLocaleString('id-ID');
-        document.getElementById('print-slip-sign-doctor').innerText = 'Dr. ' + rf.nama_lengkap;
+        const namaDok = /^(drg?\.?|prof\.?)\s+/i.test(rf.nama_lengkap || '') ? rf.nama_lengkap : ('drg. ' + (rf.nama_lengkap || ''));
+        const spDok = ['Dokter Gigi', 'Umum', ''].includes(rf.spesialisasi || '') ? 'Dokter Gigi' : ('Spesialis ' + rf.spesialisasi);
 
-        // Tampilkan hanya slip sheet untuk cetak
-        document.getElementById('print-rekap-area').style.display = 'none';
-        document.getElementById('print-slip-sheet').style.display = 'block';
+        document.getElementById('print-slip-periode-title').innerText = `Periode Pembukuan: ${FEE_PERIODE_LABEL} (${periode})`;
+        document.getElementById('print-slip-nama').innerText = namaDok;
+        document.getElementById('print-slip-spesialis').innerText = spDok + ' (STR: ' + (rf.no_str || '-') + ')';
+        document.getElementById('print-slip-periode').innerText = `${FEE_PERIODE_LABEL} (${periode})`;
+        document.getElementById('print-slip-pasien').innerText = `${rf.jumlah_pasien} Pasien Lunas (dari ${rf.total_ditangani} Total Ditangani)`;
+        document.getElementById('print-slip-omset').innerText = formatRupiah(rf.omset_tindakan);
+        document.getElementById('print-slip-persen').innerText = Number(rf.persen_fee).toFixed(1) + ' %';
+        document.getElementById('print-slip-nominal').innerText = formatRupiah(nominal);
+        document.getElementById('print-slip-sign-doctor').innerText = namaDok;
 
+        // Lampirkan tabel rincian pasien lunas pada dokumen cetak slip
+        const lunasItems = (rf.detail_pasien || []).filter(it => !!it.is_lunas);
+        const rincianWrap = document.getElementById('print-slip-rincian-wrap');
+        if (rincianWrap) {
+            if (lunasItems.length > 0) {
+                let rowsHtml = lunasItems.map((it, idx) => {
+                    const actText = (it.tindakan_list || []).map(t => `${escHtml(t.nama_layanan)} ×${t.jumlah}`).join(', ') || 'Konsultasi';
+                    return `
+                        <tr>
+                            <td class="text-center">${idx + 1}</td>
+                            <td>${escHtml(formatTanggalRingkas(it.tanggal_periksa))}</td>
+                            <td>${escHtml(it.nama_pasien)} (${escHtml(it.no_rm || '-')})</td>
+                            <td>${actText}</td>
+                            <td class="text-end">${formatRupiah(it.omset_tindakan)}</td>
+                            <td class="text-end font-bold">${formatRupiah(it.nominal_fee)}</td>
+                        </tr>
+                    `;
+                }).join('');
+                rincianWrap.innerHTML = `
+                    <div style="font-size:8.5pt; font-weight:800; margin-bottom:6px; color:#1E293B;">Rincian Pasien Lunas yang Masuk Perhitungan Fee:</div>
+                    <table class="table-formal-print">
+                        <thead>
+                            <tr>
+                                <th class="text-center" style="width:28px;">No</th>
+                                <th style="width:75px;">Tanggal</th>
+                                <th>Pasien</th>
+                                <th>Tindakan</th>
+                                <th class="text-end" style="width:95px;">Omset</th>
+                                <th class="text-end" style="width:95px;">Fee</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                `;
+            } else {
+                rincianWrap.innerHTML = '';
+            }
+        }
+
+        const rekapEl = document.getElementById('print-rekap-area');
+        const slipEl = document.getElementById('print-slip-sheet');
+        if (rekapEl) rekapEl.classList.remove('print-active');
+        if (slipEl) slipEl.classList.add('print-active');
+
+        const restorePrintMode = () => {
+            if (slipEl) slipEl.classList.remove('print-active');
+            if (rekapEl) rekapEl.classList.add('print-active');
+        };
+        window.addEventListener('afterprint', restorePrintMode, { once: true });
         window.print();
+        setTimeout(restorePrintMode, 1500);
+    }
 
-        // Kembalikan ke rekap sheet setelah print
-        setTimeout(() => {
-            document.getElementById('print-slip-sheet').style.display = 'none';
-            document.getElementById('print-rekap-area').style.display = 'block';
-        }, 1000);
+    // Tutup modal dengan tombol Escape (bersihkan listener saat pindah halaman SPA)
+    if (window._dentaraFeeEscHandler) {
+        document.removeEventListener('keydown', window._dentaraFeeEscHandler);
+    }
+    window._dentaraFeeEscHandler = function(e) {
+        if (e.key === 'Escape') {
+            tutupModalRincian();
+            tutupModalSlip();
+            tutupModalKunci();
+        }
+    };
+    document.addEventListener('keydown', window._dentaraFeeEscHandler);
+    if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+        DENTARA.onLeave(function() {
+            if (window._dentaraFeeEscHandler) {
+                document.removeEventListener('keydown', window._dentaraFeeEscHandler);
+                window._dentaraFeeEscHandler = null;
+            }
+            document.body.style.overflow = '';
+        });
     }
     </script>
     <?php

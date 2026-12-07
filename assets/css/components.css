@@ -958,7 +958,9 @@ input:checked + .slider:before {
   visibility: hidden;
   transition: all var(--transition-normal);
 }
-.modal-backdrop.is-open {
+.modal-backdrop.is-open,
+.modal-backdrop[style*="display: flex"],
+.modal-backdrop[style*="display:flex"] {
   opacity: 1;
   visibility: visible;
 }

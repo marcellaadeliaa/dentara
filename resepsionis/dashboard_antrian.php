@@ -24,7 +24,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'panggil_ulang' && $id_antrian) {
         $stmt_p = $pdo->prepare("UPDATE antrian SET status = 'dipanggil', waktu_panggil = CURRENT_TIMESTAMP WHERE id_antrian = ?");
         $stmt_p->execute([$id_antrian]);
-        set_flash('success', 'Dipanggil', 'Nomor antrean telah dipanggil ulang.');
+        $_SESSION['tv_call_ping'] = [
+            'id_antrian' => $id_antrian,
+            'ts'         => (int)round(microtime(true) * 1000),
+        ];
+        set_flash('success', 'Dipanggil', 'Nomor antrean telah dipanggil ulang ke layar TV.');
     } elseif ($action === 'tunda' && $id_antrian) {
         $stmt_t = $pdo->prepare("UPDATE antrian SET status = 'ditunda' WHERE id_antrian = ?");
         $stmt_t->execute([$id_antrian]);
@@ -77,7 +81,7 @@ render_staff_layout('Dashboard Sentral Antrean Klinik', function() {
                 <div>
                     <h3 style="font-size:18px; margin:0;"><?= e($doc['nama_lengkap']) ?></h3>
                     <div class="d-flex flex-wrap gap-1 mt-1">
-                        <span class="badge badge-purple" style="font-size:11px;">Spesialis <?= e($doc['spesialisasi']) ?></span>
+                        <span class="badge badge-purple" style="font-size:11px;"><?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?></span>
                         <span class="badge badge-primary" style="font-size:11px;"><i class="bx bx-door-open"></i> <?= e($ruang_doc['nama_ruangan']) ?> (<?= e($ruang_doc['prefix']) ?>)</span>
                     </div>
                 </div>
@@ -221,6 +225,29 @@ if (document.readyState === 'loading') {
     initAntrianDashboard();
 }
 </script>
+<?php
+    $tv_call_ping = $_SESSION['tv_call_ping'] ?? null;
+    if ($tv_call_ping) {
+        unset($_SESSION['tv_call_ping']);
+    }
+?>
+<?php if ($tv_call_ping): ?>
+<script>
+(function() {
+    const payload = <?= json_encode($tv_call_ping) ?>;
+    try {
+        if ('BroadcastChannel' in window) {
+            const ch = new BroadcastChannel('dentara_tv_call');
+            ch.postMessage(payload);
+            ch.close();
+        }
+    } catch (_) {}
+    try {
+        localStorage.setItem('dentara_tv_call_ping', JSON.stringify(payload));
+    } catch (_) {}
+})();
+</script>
+<?php endif; ?>
 <?php
 }, 'antrian');
 

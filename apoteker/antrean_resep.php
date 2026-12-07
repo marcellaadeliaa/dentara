@@ -77,14 +77,184 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_flash('error', 'Gagal Memproses', $e->getMessage());
         }
     }
-    header('Location: ' . base_url('apoteker/antrean_resep.php'));
+    $return_query = '';
+    if (!empty($_POST['return_query'])) {
+        parse_str((string)$_POST['return_query'], $parsed_q);
+        $allowed_keys = ['status', 'periode', 'tanggal', 'dokter', 'khusus', 'q'];
+        $clean_q = [];
+        foreach ($allowed_keys as $k) {
+            if (isset($parsed_q[$k]) && is_string($parsed_q[$k]) && $parsed_q[$k] !== '') {
+                $clean_q[$k] = $parsed_q[$k];
+            }
+        }
+        if (!empty($clean_q)) {
+            $return_query = '?' . http_build_query($clean_q);
+        }
+    }
+    header('Location: ' . base_url('apoteker/antrean_resep.php' . $return_query));
     exit;
 }
 
 render_staff_layout('Antrean Resep Farmasi', function() {
     global $pdo;
 
-    // Ambil resep hari ini atau yang belum selesai
+    $today = date('Y-m-d');
+
+    // Parameter Filter Apoteker
+    $allowed_status = ['', 'aktif', 'antrean', 'disiapkan', 'selesai', 'dikembalikan'];
+    $filter_status  = trim((string)($_GET['status'] ?? ''));
+    if (!in_array($filter_status, $allowed_status, true)) {
+        $filter_status = '';
+    }
+
+    $allowed_periode = ['hari_ini', '7_hari', 'semua', 'tanggal'];
+    $filter_tanggal_raw = trim((string)($_GET['tanggal'] ?? ''));
+    $filter_tanggal = preg_match('/^\d{4}-\d{2}-\d{2}$/', $filter_tanggal_raw) ? $filter_tanggal_raw : '';
+    $filter_periode = trim((string)($_GET['periode'] ?? ''));
+    if (!in_array($filter_periode, $allowed_periode, true)) {
+        $filter_periode = $filter_tanggal !== '' ? 'tanggal' : 'hari_ini';
+    }
+    if ($filter_periode === 'tanggal' && $filter_tanggal === '') {
+        $filter_tanggal = $today;
+    }
+
+    $filter_dokter = max(0, (int)($_GET['dokter'] ?? 0));
+    $allowed_khusus = ['', 'prioritas', 'alergi'];
+    $filter_khusus = trim((string)($_GET['khusus'] ?? ''));
+    if (!in_array($filter_khusus, $allowed_khusus, true)) {
+        $filter_khusus = '';
+    }
+    $filter_q = trim((string)($_GET['q'] ?? ''));
+
+    $has_active_filter = ($filter_status !== '' || $filter_periode !== 'hari_ini' || $filter_dokter > 0 || $filter_khusus !== '' || $filter_q !== '');
+
+    // Helper bangun query string untuk tab/pill & redirect POST
+    $base_filter_params = [
+        'periode' => $filter_periode,
+        'tanggal' => $filter_periode === 'tanggal' ? $filter_tanggal : '',
+        'dokter'  => $filter_dokter > 0 ? (string)$filter_dokter : '',
+        'khusus'  => $filter_khusus,
+        'q'       => $filter_q,
+        'status'  => $filter_status,
+    ];
+    $build_filter_url = static function(array $overrides = []) use ($base_filter_params): string {
+        $merged = array_merge($base_filter_params, $overrides);
+        $clean = [];
+        foreach ($merged as $k => $v) {
+            if ($v === '' || $v === null) continue;
+            if ($k === 'periode' && $v === 'hari_ini') continue;
+            if ($k === 'tanggal' && ($merged['periode'] ?? 'hari_ini') !== 'tanggal') continue;
+            $clean[$k] = $v;
+        }
+        $qs = http_build_query($clean);
+        return base_url('apoteker/antrean_resep.php' . ($qs !== '' ? '?' . $qs : ''));
+    };
+    $current_query_str = http_build_query(array_filter($base_filter_params, static fn($v) => $v !== ''));
+
+    // Ambil daftar dokter aktif untuk dropdown filter
+    $dokters_list = $pdo->query("
+        SELECT d.id_dokter, u.nama_lengkap
+        FROM dokter d
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        WHERE u.status = 'aktif'
+        ORDER BY d.id_dokter ASC
+    ")->fetchAll();
+
+    // Statistik Operasional Global Hari Ini (untuk 3 kartu atas & sinkronisasi polling)
+    $stmt_stats = $pdo->prepare("
+        SELECT
+            SUM(CASE WHEN status = 'antrean' THEN 1 ELSE 0 END) AS total_antrean,
+            SUM(CASE WHEN status = 'disiapkan' THEN 1 ELSE 0 END) AS total_disiapkan,
+            SUM(CASE WHEN status = 'selesai' AND DATE(created_at) = ? THEN 1 ELSE 0 END) AS total_selesai_hari_ini
+        FROM resep
+    ");
+    $stmt_stats->execute([$today]);
+    $stats_global = $stmt_stats->fetch() ?: [];
+    $count_antre   = (int)($stats_global['total_antrean'] ?? 0);
+    $count_proses  = (int)($stats_global['total_disiapkan'] ?? 0);
+    $count_selesai = (int)($stats_global['total_selesai_hari_ini'] ?? 0);
+
+    // Bangun klausa WHERE non-status (dipakai untuk counter tab status + list resep)
+    $where_base = [];
+    $params_base = [];
+
+    if ($filter_periode === 'hari_ini') {
+        $where_base[] = "(r.status IN ('antrean', 'disiapkan') OR DATE(r.created_at) = ?)";
+        $params_base[] = $today;
+    } elseif ($filter_periode === '7_hari') {
+        $where_base[] = "DATE(r.created_at) >= DATE_SUB(?, INTERVAL 6 DAY)";
+        $params_base[] = $today;
+    } elseif ($filter_periode === 'tanggal' && $filter_tanggal !== '') {
+        $where_base[] = "DATE(r.created_at) = ?";
+        $params_base[] = $filter_tanggal;
+    }
+
+    if ($filter_dokter > 0) {
+        $where_base[] = "d.id_dokter = ?";
+        $params_base[] = $filter_dokter;
+    }
+
+    if ($filter_khusus === 'prioritas') {
+        $where_base[] = "COALESCE(a.prioritas, 0) > 0";
+    } elseif ($filter_khusus === 'alergi') {
+        $where_base[] = "(p.alergi_obat IS NOT NULL AND TRIM(p.alergi_obat) <> '')";
+    }
+
+    if ($filter_q !== '') {
+        $like = '%' . $filter_q . '%';
+        $q_num = ltrim($filter_q, '#');
+        $where_base[] = "(
+            COALESCE(p.nama_pasien, res.nama_tamu) LIKE ?
+            OR p.no_rm LIKE ?
+            OR a.kode_antrian LIKE ?
+            OR u.nama_lengkap LIKE ?
+            OR CAST(r.id_resep AS CHAR) = ?
+            OR EXISTS (
+                SELECT 1 FROM resep_detail rd_s
+                JOIN obat o_s ON rd_s.id_obat = o_s.id_obat
+                WHERE rd_s.id_resep = r.id_resep AND o_s.nama_obat LIKE ?
+            )
+        )";
+        array_push($params_base, $like, $like, $like, $like, $q_num, $like);
+    }
+
+    $where_base_sql = !empty($where_base) ? ('WHERE ' . implode(' AND ', $where_base)) : '';
+
+    // Hitung jumlah per status sesuai filter non-status aktif (untuk badge tab status)
+    $sql_tab_counts = "
+        SELECT r.status, COUNT(*) AS jml
+        FROM resep r
+        JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
+        LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
+        LEFT JOIN antrian a ON rm.id_antrian = a.id_antrian
+        LEFT JOIN reservasi res ON a.id_reservasi = res.id_reservasi
+        JOIN dokter d ON rm.id_dokter = d.id_dokter
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        {$where_base_sql}
+        GROUP BY r.status
+    ";
+    $stmt_tc = $pdo->prepare($sql_tab_counts);
+    $stmt_tc->execute($params_base);
+    $tab_counts = ['antrean' => 0, 'disiapkan' => 0, 'selesai' => 0, 'dikembalikan' => 0];
+    foreach ($stmt_tc->fetchAll() as $tc) {
+        if (isset($tab_counts[$tc['status']])) {
+            $tab_counts[$tc['status']] = (int)$tc['jml'];
+        }
+    }
+    $tab_total_all   = array_sum($tab_counts);
+    $tab_total_aktif = $tab_counts['antrean'] + $tab_counts['disiapkan'];
+
+    // Tambahkan filter status untuk query utama
+    $where_main  = $where_base;
+    $params_main = $params_base;
+    if ($filter_status === 'aktif') {
+        $where_main[] = "r.status IN ('antrean', 'disiapkan')";
+    } elseif ($filter_status !== '') {
+        $where_main[] = "r.status = ?";
+        $params_main[] = $filter_status;
+    }
+    $where_main_sql = !empty($where_main) ? ('WHERE ' . implode(' AND ', $where_main)) : '';
+
     $stmt = $pdo->prepare("
         SELECT 
             r.id_resep, r.id_rekam, r.status, r.catatan_apoteker, r.created_at,
@@ -100,7 +270,7 @@ render_staff_layout('Antrean Resep Farmasi', function() {
         LEFT JOIN reservasi res ON a.id_reservasi = res.id_reservasi
         JOIN dokter d ON rm.id_dokter = d.id_dokter
         JOIN pengguna u ON d.id_pengguna = u.id_pengguna
-        WHERE (r.status IN ('antrean', 'disiapkan') OR DATE(r.created_at) = CURRENT_DATE)
+        {$where_main_sql}
         ORDER BY 
             CASE r.status 
                 WHEN 'antrean' THEN 1 
@@ -108,65 +278,156 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                 WHEN 'dikembalikan' THEN 3
                 ELSE 4 
             END ASC,
+            DATE(r.created_at) DESC,
             a.prioritas DESC,
-            r.id_resep ASC
+            r.id_resep DESC
     ");
-    $stmt->execute();
+    $stmt->execute($params_main);
     $reseps = $stmt->fetchAll();
 
-    // Hitung ringkasan
-    $count_antre = 0;
-    $count_proses = 0;
-    $count_selesai = 0;
-    foreach ($reseps as $r) {
-        if ($r['status'] === 'antrean') $count_antre++;
-        elseif ($r['status'] === 'disiapkan') $count_proses++;
-        elseif ($r['status'] === 'selesai') $count_selesai++;
-    }
+    // Label periode aktif untuk feedback UI
+    $periode_label = match($filter_periode) {
+        '7_hari'  => '7 Hari Terakhir',
+        'semua'   => 'Semua Tanggal',
+        'tanggal' => tanggal_indo($filter_tanggal, true),
+        default   => 'Hari Ini & Antrean Aktif'
+    };
     ?>
 
-    <!-- Status Cards Ringkasan -->
+    <style>
+        .rx-filter-card {
+            background: var(--surface);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            padding: 16px 18px;
+            margin-bottom: 20px;
+        }
+        .rx-status-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 14px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .rx-status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 13px;
+            border-radius: 999px;
+            font-size: 12.5px;
+            font-weight: 700;
+            text-decoration: none;
+            color: var(--text-muted);
+            background: var(--surface-subtle);
+            border: 1px solid var(--border-color);
+            transition: all 0.16s ease;
+        }
+        .rx-status-pill:hover {
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+        .rx-status-pill.is-active {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: #FFFFFF;
+        }
+        .rx-status-pill .pill-count {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 6px;
+            border-radius: 999px;
+            font-size: 11px;
+            background: rgba(15, 23, 42, 0.08);
+            color: inherit;
+        }
+        .rx-status-pill.is-active .pill-count {
+            background: rgba(255, 255, 255, 0.25);
+            color: #FFFFFF;
+        }
+        .rx-filter-grid {
+            display: grid;
+            grid-template-columns: minmax(190px, 1.5fr) minmax(145px, 1fr) minmax(145px, 1fr) minmax(145px, 1fr) minmax(135px, 0.9fr) auto;
+            gap: 10px;
+            align-items: end;
+        }
+        .rx-date-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 11.5px;
+            font-weight: 700;
+            color: var(--text-main);
+            background: var(--surface-subtle);
+            border: 1px solid var(--border-color);
+            padding: 3px 9px;
+            border-radius: 999px;
+            white-space: nowrap;
+        }
+        @media (max-width: 1100px) {
+            .rx-filter-grid {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+        }
+        @media (max-width: 680px) {
+            .rx-filter-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+
+    <!-- Status Cards Ringkasan Operasional (Klik untuk Filter Cepat) -->
     <div class="row g-4 mb-4">
         <div class="col-12 col-md-4">
-            <div class="card p-3 d-flex align-items-center flex-row gap-3" style="border-left: 5px solid var(--accent-orange); background:var(--surface);">
-                <div style="width:50px; height:50px; border-radius:12px; background:rgba(255,107,107,0.12); display:flex; align-items:center; justify-content:center; color:var(--accent-orange); font-size:26px;">
-                    <i class="bx bxs-time"></i>
+            <a href="<?= $build_filter_url(['status' => 'antrean', 'periode' => 'hari_ini']) ?>" style="text-decoration:none; color:inherit; display:block;">
+                <div class="card p-3 d-flex align-items-center flex-row gap-3 card-hover" style="border-left: 5px solid var(--accent-orange); background:var(--surface);">
+                    <div style="width:50px; height:50px; border-radius:12px; background:rgba(255,107,107,0.12); display:flex; align-items:center; justify-content:center; color:var(--accent-orange); font-size:26px;">
+                        <i class="bx bxs-time"></i>
+                    </div>
+                    <div>
+                        <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700; text-transform:uppercase;">Resep Antre</div>
+                        <div style="font-size:var(--text-3xl); font-weight:800; font-family:var(--font-heading);" id="count-antre"><?= $count_antre ?></div>
+                    </div>
                 </div>
-                <div>
-                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700; text-transform:uppercase;">Resep Antre</div>
-                    <div style="font-size:var(--text-3xl); font-weight:800; font-family:var(--font-heading);" id="count-antre"><?= $count_antre ?></div>
-                </div>
-            </div>
+            </a>
         </div>
         <div class="col-12 col-md-4">
-            <div class="card p-3 d-flex align-items-center flex-row gap-3" style="border-left: 5px solid var(--primary-teal); background:var(--surface);">
-                <div style="width:50px; height:50px; border-radius:12px; background:rgba(43,181,160,0.12); display:flex; align-items:center; justify-content:center; color:var(--primary-teal); font-size:26px;">
-                    <i class="bx bxs-flask"></i>
+            <a href="<?= $build_filter_url(['status' => 'disiapkan', 'periode' => 'hari_ini']) ?>" style="text-decoration:none; color:inherit; display:block;">
+                <div class="card p-3 d-flex align-items-center flex-row gap-3 card-hover" style="border-left: 5px solid var(--primary-teal); background:var(--surface);">
+                    <div style="width:50px; height:50px; border-radius:12px; background:rgba(43,181,160,0.12); display:flex; align-items:center; justify-content:center; color:var(--primary-teal); font-size:26px;">
+                        <i class="bx bxs-flask"></i>
+                    </div>
+                    <div>
+                        <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700; text-transform:uppercase;">Sedang Disiapkan</div>
+                        <div style="font-size:var(--text-3xl); font-weight:800; font-family:var(--font-heading);" id="count-proses"><?= $count_proses ?></div>
+                    </div>
                 </div>
-                <div>
-                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700; text-transform:uppercase;">Sedang Disiapkan</div>
-                    <div style="font-size:var(--text-3xl); font-weight:800; font-family:var(--font-heading);" id="count-proses"><?= $count_proses ?></div>
-                </div>
-            </div>
+            </a>
         </div>
         <div class="col-12 col-md-4">
-            <div class="card p-3 d-flex align-items-center flex-row gap-3" style="border-left: 5px solid var(--success); background:var(--surface);">
-                <div style="width:50px; height:50px; border-radius:12px; background:rgba(16,185,129,0.12); display:flex; align-items:center; justify-content:center; color:var(--success); font-size:26px;">
-                    <i class="bx bxs-check-circle"></i>
+            <a href="<?= $build_filter_url(['status' => 'selesai', 'periode' => 'hari_ini']) ?>" style="text-decoration:none; color:inherit; display:block;">
+                <div class="card p-3 d-flex align-items-center flex-row gap-3 card-hover" style="border-left: 5px solid var(--success); background:var(--surface);">
+                    <div style="width:50px; height:50px; border-radius:12px; background:rgba(16,185,129,0.12); display:flex; align-items:center; justify-content:center; color:var(--success); font-size:26px;">
+                        <i class="bx bxs-check-circle"></i>
+                    </div>
+                    <div>
+                        <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700; text-transform:uppercase;">Selesai Hari Ini</div>
+                        <div style="font-size:var(--text-3xl); font-weight:800; font-family:var(--font-heading);" id="count-selesai"><?= $count_selesai ?></div>
+                    </div>
                 </div>
-                <div>
-                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700; text-transform:uppercase;">Selesai Hari Ini</div>
-                    <div style="font-size:var(--text-3xl); font-weight:800; font-family:var(--font-heading);" id="count-selesai"><?= $count_selesai ?></div>
-                </div>
-            </div>
+            </a>
         </div>
     </div>
 
-    <!-- Alert Bar Audio / Polling -->
-    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <div class="d-flex align-items-center gap-2">
+    <!-- Alert Bar Polling & Shortcut Stok -->
+    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
             <span class="badge badge-mint"><i class="bx bx-radio-circle-marked bx-burst"></i> Polling Otomatis Aktif</span>
-            <small class="text-muted">Memeriksa resep baru setiap 8 detik</small>
+            <small class="text-muted">Memeriksa resep baru setiap 8 detik &bull; Periode: <strong><?= e($periode_label) ?></strong> (<?= count($reseps) ?> resep tampil)</small>
         </div>
         <div class="d-flex gap-2">
             <a href="<?= base_url('apoteker/stok_obat.php') ?>" class="btn btn-secondary btn-sm">
@@ -178,14 +439,109 @@ render_staff_layout('Antrean Resep Farmasi', function() {
         </div>
     </div>
 
+    <!-- Panel Filter Antrean Resep Farmasi -->
+    <div class="rx-filter-card">
+        <!-- Tab Filter Status Cepat -->
+        <div class="rx-status-pills">
+            <a href="<?= $build_filter_url(['status' => '']) ?>" class="rx-status-pill <?= $filter_status === '' ? 'is-active' : '' ?>">
+                Semua <span class="pill-count"><?= $tab_total_all ?></span>
+            </a>
+            <a href="<?= $build_filter_url(['status' => 'aktif']) ?>" class="rx-status-pill <?= $filter_status === 'aktif' ? 'is-active' : '' ?>">
+                <i class="bx bx-pulse"></i> Aktif (Antre &amp; Diracik) <span class="pill-count"><?= $tab_total_aktif ?></span>
+            </a>
+            <a href="<?= $build_filter_url(['status' => 'antrean']) ?>" class="rx-status-pill <?= $filter_status === 'antrean' ? 'is-active' : '' ?>">
+                Menunggu Diracik <span class="pill-count"><?= $tab_counts['antrean'] ?></span>
+            </a>
+            <a href="<?= $build_filter_url(['status' => 'disiapkan']) ?>" class="rx-status-pill <?= $filter_status === 'disiapkan' ? 'is-active' : '' ?>">
+                Sedang Diracik <span class="pill-count"><?= $tab_counts['disiapkan'] ?></span>
+            </a>
+            <a href="<?= $build_filter_url(['status' => 'selesai']) ?>" class="rx-status-pill <?= $filter_status === 'selesai' ? 'is-active' : '' ?>">
+                Selesai <span class="pill-count"><?= $tab_counts['selesai'] ?></span>
+            </a>
+            <a href="<?= $build_filter_url(['status' => 'dikembalikan']) ?>" class="rx-status-pill <?= $filter_status === 'dikembalikan' ? 'is-active' : '' ?>">
+                Dikembalikan <span class="pill-count"><?= $tab_counts['dikembalikan'] ?></span>
+            </a>
+        </div>
+
+        <!-- Baris Filter Pencarian, Periode/Tanggal, Dokter, & Kondisi Khusus -->
+        <form method="GET" action="<?= base_url('apoteker/antrean_resep.php') ?>" id="form-filter-resep" class="rx-filter-grid">
+            <?php if ($filter_status !== ''): ?>
+                <input type="hidden" name="status" value="<?= e($filter_status) ?>">
+            <?php endif; ?>
+
+            <div>
+                <label class="form-label" style="font-size:11.5px; margin-bottom:4px;">Cari Pasien / RM / Obat</label>
+                <input type="text" name="q" value="<?= e($filter_q) ?>" class="form-control form-control-sm" placeholder="Nama pasien, RM, antrean, atau obat...">
+            </div>
+
+            <div>
+                <label class="form-label" style="font-size:11.5px; margin-bottom:4px;">Periode Resep</label>
+                <select name="periode" id="rx-filter-periode" class="form-select form-select-sm" onchange="onRxPeriodeChange(this)">
+                    <option value="hari_ini" <?= $filter_periode === 'hari_ini' ? 'selected' : '' ?>>Hari Ini &amp; Aktif</option>
+                    <option value="7_hari" <?= $filter_periode === '7_hari' ? 'selected' : '' ?>>7 Hari Terakhir</option>
+                    <option value="semua" <?= $filter_periode === 'semua' ? 'selected' : '' ?>>Semua Tanggal</option>
+                    <option value="tanggal" <?= $filter_periode === 'tanggal' ? 'selected' : '' ?>>Tanggal Tertentu</option>
+                </select>
+            </div>
+
+            <div>
+                <label class="form-label" style="font-size:11.5px; margin-bottom:4px;">Pilih Tanggal</label>
+                <input type="date" name="tanggal" id="rx-filter-tanggal" value="<?= e($filter_tanggal ?: $today) ?>" class="form-control form-control-sm" onchange="onRxTanggalPick()">
+            </div>
+
+            <div>
+                <label class="form-label" style="font-size:11.5px; margin-bottom:4px;">Dokter Penulis</label>
+                <select name="dokter" class="form-select form-select-sm">
+                    <option value="">Semua Dokter</option>
+                    <?php foreach ($dokters_list as $dl): ?>
+                        <option value="<?= (int)$dl['id_dokter'] ?>" <?= $filter_dokter === (int)$dl['id_dokter'] ? 'selected' : '' ?>>
+                            <?= e(format_nama_dokter($dl['nama_lengkap'])) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+
+            <div>
+                <label class="form-label" style="font-size:11.5px; margin-bottom:4px;">Perhatian Khusus</label>
+                <select name="khusus" class="form-select form-select-sm">
+                    <option value="" <?= $filter_khusus === '' ? 'selected' : '' ?>>Semua Pasien</option>
+                    <option value="alergi" <?= $filter_khusus === 'alergi' ? 'selected' : '' ?>>Ada Alergi Obat</option>
+                    <option value="prioritas" <?= $filter_khusus === 'prioritas' ? 'selected' : '' ?>>Prioritas Tinggi</option>
+                </select>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary btn-sm" style="height:36px; white-space:nowrap;">
+                    <i class="bx bx-filter-alt"></i> Filter
+                </button>
+                <?php if ($has_active_filter): ?>
+                    <a href="<?= base_url('apoteker/antrean_resep.php') ?>" class="btn btn-secondary btn-sm" style="height:36px; display:inline-flex; align-items:center; white-space:nowrap;">
+                        Reset
+                    </a>
+                <?php endif; ?>
+            </div>
+        </form>
+    </div>
+
     <!-- Daftar Resep -->
     <?php if (empty($reseps)): ?>
         <div class="card p-5 text-center" style="background:var(--surface);">
             <div style="font-size:4rem; color:var(--text-muted); margin-bottom:1rem;">
                 <i class="bx bx-check-shield"></i>
             </div>
-            <h3 style="font-family:var(--font-heading);">Tidak Ada Antrean Resep</h3>
-            <p class="text-muted">Semua resep dokter hari ini telah selesai diproses atau belum ada pasien selesai periksa.</p>
+            <h3 style="font-family:var(--font-heading);">Tidak Ada Resep Sesuai Filter</h3>
+            <p class="text-muted">
+                <?= $has_active_filter
+                    ? 'Tidak ditemukan resep yang cocok dengan kriteria pencarian/filter yang dipilih.'
+                    : 'Semua resep dokter hari ini telah selesai diproses atau belum ada pasien selesai periksa.' ?>
+            </p>
+            <?php if ($has_active_filter): ?>
+                <div class="mt-2">
+                    <a href="<?= base_url('apoteker/antrean_resep.php') ?>" class="btn btn-secondary btn-sm">
+                        <i class="bx bx-reset"></i> Tampilkan Antrean Hari Ini
+                    </a>
+                </div>
+            <?php endif; ?>
         </div>
     <?php else: ?>
         <div class="row g-4" id="resep-card-container">
@@ -219,13 +575,21 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                 <div class="col-12 col-lg-6">
                     <div class="card h-100 p-4" style="border:1px solid var(--border-color); position:relative;">
                         <!-- Header Kartu -->
-                        <div class="d-flex justify-content-between align-items-start mb-3 border-bottom pb-3">
+                        <?php
+                            $tgl_resep_iso = !empty($resep['created_at']) ? date('Y-m-d', strtotime($resep['created_at'])) : ($resep['tanggal_periksa'] ?? '');
+                            $tgl_resep_indo = tanggal_indo($tgl_resep_iso, true);
+                            $tgl_periksa_berbeda = !empty($resep['tanggal_periksa']) && $resep['tanggal_periksa'] !== $tgl_resep_iso;
+                        ?>
+                        <div class="d-flex justify-content-between align-items-start gap-2 mb-3 border-bottom pb-3 flex-wrap">
                             <div>
-                                <span class="badge <?= $status_class ?> mb-1"><?= $status_label ?></span>
+                                <div class="d-flex align-items-center gap-1 flex-wrap mb-1">
+                                    <span class="badge <?= $status_class ?>"><?= $status_label ?></span>
+                                    <span class="badge badge-secondary" style="font-size:11px;">Resep #<?= (int)$resep['id_resep'] ?></span>
+                                </div>
                                 <h3 style="font-family:var(--font-heading); margin:0; font-size:var(--text-xl);">
                                     <?= e($resep['nama_pasien']) ?>
                                 </h3>
-                                <div class="text-muted" style="font-size:var(--text-xs);">
+                                <div class="text-muted" style="font-size:var(--text-xs); margin-top:2px;">
                                     No. RM: <strong><?= e($resep['no_rm'] ?: 'Walk-in / Tamu') ?></strong> | 
                                     Antrean: <strong class="text-primary"><?= !empty($resep['nomor_antrian']) ? e(format_kode_antrian($resep['kode_antrian'] ?? null, (int)$resep['nomor_antrian'])) : '-' ?></strong>
                                     <?= !empty($resep['nama_ruangan']) ? ' (' . e($resep['nama_ruangan']) . ')' : '' ?>
@@ -234,9 +598,14 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                                     <?php endif; ?>
                                 </div>
                             </div>
-                            <div class="text-end">
-                                <span style="font-size:var(--text-xs); color:var(--text-muted);"><i class="bx bx-time"></i> <?= waktu_indo($resep['created_at']) ?></span>
-                                <div style="font-size:var(--text-xs); font-weight:600; color:var(--primary-teal);">Dr. <?= e($resep['nama_dokter']) ?></div>
+                            <div class="text-end d-flex flex-column align-items-end gap-1">
+                                <span class="rx-date-chip" title="Tanggal &amp; Jam Pembuatan Resep">
+                                    <i class="bx bx-calendar text-primary"></i> <?= e($tgl_resep_indo) ?> &bull; <?= waktu_indo($resep['created_at']) ?>
+                                </span>
+                                <?php if ($tgl_periksa_berbeda): ?>
+                                    <span style="font-size:11px; color:var(--text-muted);">Periksa: <?= e(tanggal_indo($resep['tanggal_periksa'])) ?></span>
+                                <?php endif; ?>
+                                <div style="font-size:var(--text-xs); font-weight:700; color:var(--primary-teal);"><?= e(format_nama_dokter($resep['nama_dokter'])) ?></div>
                             </div>
                         </div>
 
@@ -316,6 +685,7 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="id_resep" value="<?= $resep['id_resep'] ?>">
                                         <input type="hidden" name="action" value="siapkan">
+                                        <input type="hidden" name="return_query" value="<?= e($current_query_str) ?>">
                                         <button type="submit" class="btn btn-secondary btn-sm">
                                             <i class="bx bxs-flask"></i> Mulai Siapkan
                                         </button>
@@ -325,6 +695,7 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="id_resep" value="<?= $resep['id_resep'] ?>">
                                         <input type="hidden" name="action" value="selesai">
+                                        <input type="hidden" name="return_query" value="<?= e($current_query_str) ?>">
                                         <button type="submit" class="btn btn-primary btn-sm">
                                             <i class="bx bx-check-double"></i> Selesai (Siap Diambil)
                                         </button>
@@ -359,6 +730,7 @@ render_staff_layout('Antrean Resep Farmasi', function() {
                 <?= csrf_field() ?>
                 <input type="hidden" name="id_resep" id="kembalikan-id-resep" value="">
                 <input type="hidden" name="action" value="kembalikan">
+                <input type="hidden" name="return_query" value="<?= e($current_query_str) ?>">
                 <div class="mb-3">
                     <label class="form-label font-bold">Alasan Pengembalian <span class="text-danger">*</span></label>
                     <textarea name="catatan_apoteker" class="form-control" rows="3" required placeholder="Contoh: Stok Amoxicillin 500mg habis di apotek, mohon konfirmasi alternatif Cefadroxil atau obat lain."></textarea>
@@ -372,6 +744,20 @@ render_staff_layout('Antrean Resep Farmasi', function() {
     </div>
 
     <script>
+    function onRxPeriodeChange(sel) {
+        const tglInput = document.getElementById('rx-filter-tanggal');
+        if (tglInput && sel.value === 'tanggal' && !tglInput.value) {
+            tglInput.value = '<?= e($today) ?>';
+        }
+    }
+
+    function onRxTanggalPick() {
+        const periodeSel = document.getElementById('rx-filter-periode');
+        if (periodeSel) {
+            periodeSel.value = 'tanggal';
+        }
+    }
+
     function confirmSubmit(e, title, text) {
         e.preventDefault();
         const form = e.target;
