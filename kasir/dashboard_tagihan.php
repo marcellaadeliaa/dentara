@@ -11,12 +11,17 @@ require_once __DIR__ . '/../includes/layout_staff.php';
 
 require_role(['kasir', 'admin']);
 
-render_staff_layout('Kasir & Tagihan Pasien', function() {
+$status_filter = trim($_GET['status'] ?? 'belum_bayar');
+$is_riwayat_mode = ($status_filter === 'lunas');
+$page_title = $is_riwayat_mode ? 'Riwayat Kuitansi Lunas' : 'Kasir & Tagihan Pasien';
+$active_menu = $is_riwayat_mode ? 'riwayat_lunas' : 'dashboard_tagihan';
+
+render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mode) {
     global $pdo;
 
     $today = date('Y-m-d');
     $q = trim($_GET['q'] ?? '');
-    $status_filter = trim($_GET['status'] ?? 'belum_bayar');
+    $metode_filter = trim($_GET['metode'] ?? '');
     $tanggal_req = trim($_GET['tanggal'] ?? $today);
     $show_all_dates = ($tanggal_req === 'all' || $tanggal_req === '');
     $tanggal = (!$show_all_dates && preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_req)) ? $tanggal_req : ($show_all_dates ? '' : $today);
@@ -36,7 +41,8 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
             p.no_rm, p.no_hp,
             a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.status as status_antrian,
             d.id_dokter, u.nama_lengkap as nama_dokter,
-            pem.id_pembayaran, pem.no_kuitansi, pem.metode as metode_bayar, pem.tanggal_bayar
+            pem.id_pembayaran, pem.no_kuitansi, pem.metode as metode_bayar, pem.jumlah_dibayar, pem.tanggal_bayar,
+            u_kas.nama_lengkap as nama_kasir
         FROM tagihan t
         LEFT JOIN antrian a ON t.id_antrian = a.id_antrian
         LEFT JOIN reservasi r ON a.id_reservasi = r.id_reservasi
@@ -44,6 +50,7 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
         LEFT JOIN dokter d ON a.id_dokter = d.id_dokter
         LEFT JOIN pengguna u ON d.id_pengguna = u.id_pengguna
         LEFT JOIN pembayaran pem ON t.id_tagihan = pem.id_tagihan
+        LEFT JOIN pengguna u_kas ON pem.id_kasir = u_kas.id_pengguna
         WHERE 1=1
     ";
     $params = [];
@@ -56,6 +63,11 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
     if ($tanggal !== '') {
         $sql .= " AND DATE(COALESCE(pem.tanggal_bayar, t.created_at)) = ?";
         $params[] = $tanggal;
+    }
+
+    if ($is_riwayat_mode && $metode_filter !== '') {
+        $sql .= " AND pem.metode = ?";
+        $params[] = $metode_filter;
     }
 
     if ($q !== '') {
@@ -83,83 +95,169 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
     ");
     $stmt_stat->execute([$today, $today]);
     $stat = $stmt_stat->fetch();
+    // Ringkasan khusus mode Riwayat Kuitansi Lunas
+    $riwayat_total_trx = count($tagihans);
+    $riwayat_total_dibayar = 0;
+    $riwayat_total_asuransi = 0;
+    $riwayat_tunai = 0;
+    $riwayat_nontunai = 0;
+    foreach ($tagihans as $row) {
+        $dibayar = (float)($row['jumlah_dibayar'] ?? $row['total_biaya']);
+        $riwayat_total_dibayar += $dibayar;
+        $riwayat_total_asuransi += (float)($row['ditanggung_asuransi'] ?? 0);
+        if (strtolower((string)($row['metode_bayar'] ?? '')) === 'tunai') {
+            $riwayat_tunai += $dibayar;
+        } else {
+            $riwayat_nontunai += $dibayar;
+        }
+    }
     ?>
 
-    <!-- Warning jika belum buka shift -->
-    <?php if (!$shift_aktif): ?>
-        <div class="card p-3 mb-4 alert alert-warning d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div class="d-flex align-items-center gap-3">
-                <i class="bx bxs-error-circle" style="font-size:32px;"></i>
-                <div>
-                    <h4 style="margin:0; font-family:var(--font-heading);">Shift Kasir Belum Dibuka!</h4>
-                    <p style="margin:0; font-size:var(--text-sm);">Anda belum membuka kas awal shift hari ini. Silakan buka shift kasir terlebih dahulu untuk mencatat transaksi.</p>
+    <?php if ($is_riwayat_mode): ?>
+        <!-- Banner & Ringkasan Khusus Riwayat Kuitansi Lunas -->
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h2 style="font-family:var(--font-heading); margin:0; font-size:var(--text-xl);">
+                    <i class="bx bxs-check-shield text-success"></i> Arsip Kuitansi & Transaksi Lunas
+                </h2>
+                <p class="text-muted" style="margin:0; font-size:var(--text-sm);">
+                    Daftar transaksi yang telah selesai dibayar beserta nomor kuitansi resmi dan metode pelunasannya.
+                </p>
+            </div>
+            <span class="badge badge-success" style="font-size:13px; padding:6px 14px;">
+                <?= $riwayat_total_trx ?> Kuitansi Ditemukan
+            </span>
+        </div>
+
+        <div class="row g-4 mb-4">
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--success);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">TOTAL KUITANSI LUNAS</div>
+                    <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--success);">
+                        <?= $riwayat_total_trx ?> Kuitansi
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);"><?= $tanggal !== '' ? tanggal_indo($tanggal, true) : 'Semua Tanggal' ?></div>
                 </div>
             </div>
-            <a href="<?= base_url('kasir/rekap_shift.php') ?>" class="btn btn-primary btn-sm">
-                <i class="bx bx-door-open"></i> Buka Shift Sekarang
-            </a>
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--primary-teal);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">TOTAL KAS DITERIMA</div>
+                    <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--primary-teal);">
+                        <?= rupiah($riwayat_total_dibayar) ?>
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);">Pembayaran langsung pasien</div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--accent-blue);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">TUNAI VS NON-TUNAI</div>
+                    <div style="font-size:var(--text-base); font-weight:800; font-family:var(--font-heading); margin-top:4px;">
+                        Tunai: <?= rupiah($riwayat_tunai) ?>
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);">Non-Tunai: <?= rupiah($riwayat_nontunai) ?></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--secondary);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">KLAIM ASURANSI</div>
+                    <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--secondary);">
+                        <?= rupiah($riwayat_total_asuransi) ?>
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);">Potongan ditanggung asuransi</div>
+                </div>
+            </div>
+        </div>
+    <?php else: ?>
+        <!-- Warning jika belum buka shift -->
+        <?php if (!$shift_aktif): ?>
+            <div class="card p-3 mb-4 alert alert-warning d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <div class="d-flex align-items-center gap-3">
+                    <i class="bx bxs-error-circle" style="font-size:32px;"></i>
+                    <div>
+                        <h4 style="margin:0; font-family:var(--font-heading);">Shift Kasir Belum Dibuka!</h4>
+                        <p style="margin:0; font-size:var(--text-sm);">Anda belum membuka kas awal shift hari ini. Silakan buka shift kasir terlebih dahulu untuk mencatat transaksi.</p>
+                    </div>
+                </div>
+                <a href="<?= base_url('kasir/rekap_shift.php') ?>" class="btn btn-primary btn-sm">
+                    <i class="bx bx-door-open"></i> Buka Shift Sekarang
+                </a>
+            </div>
+        <?php endif; ?>
+
+        <!-- Summary Metrics Tagihan Pasien -->
+        <div class="row g-4 mb-4">
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--accent-orange);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">BELUM DIBAYAR</div>
+                    <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--accent-orange);">
+                        <?= (int)($stat['count_belum'] ?? 0) ?> Tagihan
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);"><?= rupiah($stat['total_belum'] ?? 0) ?></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--success);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">LUNAS HARI INI</div>
+                    <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--success);">
+                        <?= (int)($stat['count_lunas_today'] ?? 0) ?> Transaksi
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);"><?= rupiah($stat['total_lunas_today'] ?? 0) ?></div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--primary-teal);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">STATUS SHIFT ANDA</div>
+                    <div style="font-size:var(--text-xl); font-weight:800; font-family:var(--font-heading); color:var(--primary-teal);">
+                        <?= $shift_aktif ? 'Shift Aktif' : 'Shift Tertutup' ?>
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);">
+                        <?= $shift_aktif ? 'Buka sejak ' . waktu_indo($shift_aktif['waktu_buka']) : '-' ?>
+                    </div>
+                </div>
+            </div>
+            <div class="col-12 col-md-6 col-lg-3">
+                <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--accent-blue);">
+                    <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">KAS AWAL SHIFT</div>
+                    <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading);">
+                        <?= $shift_aktif ? rupiah($shift_aktif['kas_awal']) : 'Rp 0' ?>
+                    </div>
+                    <div style="font-size:var(--text-xs); color:var(--text-muted);">Modal kembalian</div>
+                </div>
+            </div>
         </div>
     <?php endif; ?>
-
-    <!-- Summary Metrics -->
-    <div class="row g-4 mb-4">
-        <div class="col-12 col-md-6 col-lg-3">
-            <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--accent-orange);">
-                <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">BELUM DIBAYAR</div>
-                <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--accent-orange);">
-                    <?= (int)($stat['count_belum'] ?? 0) ?> Tagihan
-                </div>
-                <div style="font-size:var(--text-xs); color:var(--text-muted);"><?= rupiah($stat['total_belum'] ?? 0) ?></div>
-            </div>
-        </div>
-        <div class="col-12 col-md-6 col-lg-3">
-            <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--success);">
-                <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">LUNAS HARI INI</div>
-                <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading); color:var(--success);">
-                    <?= (int)($stat['count_lunas_today'] ?? 0) ?> Transaksi
-                </div>
-                <div style="font-size:var(--text-xs); color:var(--text-muted);"><?= rupiah($stat['total_lunas_today'] ?? 0) ?></div>
-            </div>
-        </div>
-        <div class="col-12 col-md-6 col-lg-3">
-            <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--primary-teal);">
-                <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">STATUS SHIFT ANDA</div>
-                <div style="font-size:var(--text-xl); font-weight:800; font-family:var(--font-heading); color:var(--primary-teal);">
-                    <?= $shift_aktif ? 'Shift Aktif' : 'Shift Tertutup' ?>
-                </div>
-                <div style="font-size:var(--text-xs); color:var(--text-muted);">
-                    <?= $shift_aktif ? 'Buka sejak ' . waktu_indo($shift_aktif['waktu_buka']) : '-' ?>
-                </div>
-            </div>
-        </div>
-        <div class="col-12 col-md-6 col-lg-3">
-            <div class="card p-3" style="background:var(--surface); border-left: 5px solid var(--accent-blue);">
-                <div style="font-size:var(--text-xs); color:var(--text-muted); font-weight:700;">KAS AWAL SHIFT</div>
-                <div style="font-size:var(--text-2xl); font-weight:800; font-family:var(--font-heading);">
-                    <?= $shift_aktif ? rupiah($shift_aktif['kas_awal']) : 'Rp 0' ?>
-                </div>
-                <div style="font-size:var(--text-xs); color:var(--text-muted);">Modal kembalian</div>
-            </div>
-        </div>
-    </div>
 
     <!-- Filter & Search Bar -->
     <div class="card p-3 mb-4" style="background:var(--surface);">
         <form method="GET" class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div class="d-flex align-items-center gap-2 flex-wrap">
+                <?php if ($is_riwayat_mode): ?>
+                    <input type="hidden" name="status" value="lunas">
+                <?php endif; ?>
                 <input type="text" name="q" class="form-control" style="max-width:250px;" placeholder="Cari nama pasien / RM / No Kuitansi..." value="<?= e($q) ?>">
-                <select name="status" class="form-select" style="max-width:170px;">
-                    <option value="belum_bayar" <?= $status_filter === 'belum_bayar' ? 'selected' : '' ?>>Hanya Belum Bayar</option>
-                    <option value="lunas" <?= $status_filter === 'lunas' ? 'selected' : '' ?>>Hanya Lunas</option>
-                    <option value="semua" <?= $status_filter === 'semua' ? 'selected' : '' ?>>Semua Status</option>
-                </select>
-                <input type="date" name="tanggal" class="form-control" style="width:160px;" value="<?= e($tanggal) ?>" title="Filter Tanggal Tagihan">
+                <?php if ($is_riwayat_mode): ?>
+                    <select name="metode" class="form-select" style="max-width:170px;">
+                        <option value="">Semua Metode</option>
+                        <option value="tunai" <?= $metode_filter === 'tunai' ? 'selected' : '' ?>>Tunai</option>
+                        <option value="qris" <?= $metode_filter === 'qris' ? 'selected' : '' ?>>QRIS</option>
+                        <option value="debit" <?= $metode_filter === 'debit' ? 'selected' : '' ?>>Kartu Debit</option>
+                        <option value="kartu_kredit" <?= $metode_filter === 'kartu_kredit' ? 'selected' : '' ?>>Kartu Kredit</option>
+                        <option value="transfer" <?= $metode_filter === 'transfer' ? 'selected' : '' ?>>Transfer Bank</option>
+                    </select>
+                <?php else: ?>
+                    <select name="status" class="form-select" style="max-width:170px;">
+                        <option value="belum_bayar" <?= $status_filter === 'belum_bayar' ? 'selected' : '' ?>>Hanya Belum Bayar</option>
+                        <option value="lunas" <?= $status_filter === 'lunas' ? 'selected' : '' ?>>Hanya Lunas</option>
+                        <option value="semua" <?= $status_filter === 'semua' ? 'selected' : '' ?>>Semua Status</option>
+                    </select>
+                <?php endif; ?>
+                <input type="date" name="tanggal" class="form-control" style="width:160px;" value="<?= e($tanggal) ?>" title="Filter Tanggal">
                 <button type="submit" class="btn btn-primary btn-sm">Filter</button>
                 <?php if (!$show_all_dates): ?>
-                    <a href="<?= base_url('kasir/dashboard_tagihan.php?status=' . urlencode($status_filter) . '&tanggal=all' . ($q !== '' ? '&q=' . urlencode($q) : '')) ?>" class="btn btn-secondary btn-sm">Semua Tanggal</a>
+                    <a href="<?= base_url('kasir/dashboard_tagihan.php?status=' . urlencode($status_filter) . '&tanggal=all' . ($q !== '' ? '&q=' . urlencode($q) : '') . ($metode_filter !== '' ? '&metode=' . urlencode($metode_filter) : '')) ?>" class="btn btn-secondary btn-sm">Semua Tanggal</a>
                 <?php endif; ?>
-                <?php if ($q || $status_filter !== 'belum_bayar' || !$is_today): ?>
-                    <a href="<?= base_url('kasir/dashboard_tagihan.php') ?>" class="btn btn-ghost btn-sm">Hari Ini / Reset</a>
+                <?php if ($q || (!$is_riwayat_mode && $status_filter !== 'belum_bayar') || $metode_filter !== '' || !$is_today): ?>
+                    <a href="<?= base_url('kasir/dashboard_tagihan.php' . ($is_riwayat_mode ? '?status=lunas' : '')) ?>" class="btn btn-ghost btn-sm">Hari Ini / Reset</a>
                 <?php endif; ?>
             </div>
 
@@ -171,11 +269,21 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
         </form>
     </div>
 
-    <!-- Tabel Tagihan Pasien -->
+    <!-- Tabel Tagihan Pasien / Riwayat Kuitansi Lunas -->
     <div class="card p-0" style="background:var(--surface); overflow:hidden;">
         <div class="table-responsive">
             <table class="table mb-0">
                 <thead>
+                    <?php if ($is_riwayat_mode): ?>
+                    <tr>
+                        <th style="width:160px;">No. Kuitansi</th>
+                        <th>Pasien & No. RM</th>
+                        <th>Dokter Pemeriksa</th>
+                        <th class="text-center">Metode & Kasir</th>
+                        <th class="text-end">Dibayar Pasien</th>
+                        <th class="text-center" style="width:150px;">Cetak Kuitansi</th>
+                    </tr>
+                    <?php else: ?>
                     <tr>
                         <th style="width:70px;">Antrean</th>
                         <th>Pasien & No. RM</th>
@@ -185,16 +293,55 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
                         <th class="text-center">Status</th>
                         <th class="text-center" style="width:140px;">Aksi</th>
                     </tr>
+                    <?php endif; ?>
                 </thead>
                 <tbody>
                     <?php if (empty($tagihans)): ?>
                         <tr>
-                            <td colspan="7" class="text-center py-5 text-muted">Tidak ada data tagihan yang sesuai.</td>
+                            <td colspan="<?= $is_riwayat_mode ? 6 : 7 ?>" class="text-center py-5 text-muted">
+                                <?= $is_riwayat_mode ? 'Belum ada kuitansi lunas pada filter ini.' : 'Tidak ada data tagihan yang sesuai.' ?>
+                            </td>
                         </tr>
                     <?php else: ?>
                         <?php foreach ($tagihans as $t): 
                             $is_lunas = $t['status'] === 'lunas';
                         ?>
+                            <?php if ($is_riwayat_mode): ?>
+                            <tr>
+                                <td>
+                                    <span class="badge badge-mint font-bold" style="font-size:12px;">
+                                        <?= e($t['no_kuitansi'] ?: ('INV-' . $t['id_tagihan'])) ?>
+                                    </span>
+                                    <div class="text-muted" style="font-size:11px; margin-top:3px;">
+                                        <?= !empty($t['tanggal_bayar']) ? tanggal_indo(date('Y-m-d', strtotime($t['tanggal_bayar']))) . ' ' . waktu_indo($t['tanggal_bayar']) : waktu_indo($t['created_at']) ?>
+                                    </div>
+                                </td>
+                                <td>
+                                    <strong><?= e($t['nama_pasien']) ?></strong>
+                                    <div class="text-muted" style="font-size:11px;">
+                                        RM: <?= e($t['no_rm'] ?: 'Walk-in') ?>
+                                    </div>
+                                </td>
+                                <td><?= e(format_nama_dokter($t['nama_dokter'] ?: 'Dokter Klinik')) ?></td>
+                                <td class="text-center">
+                                    <span class="badge badge-success" style="text-transform:uppercase;"><?= e($t['metode_bayar'] ?: 'TUNAI') ?></span>
+                                    <div class="text-muted" style="font-size:11px; margin-top:2px;">
+                                        Kasir: <?= e($t['nama_kasir'] ?: '-') ?>
+                                    </div>
+                                </td>
+                                <td class="text-end font-bold text-success" style="font-size:var(--text-base);">
+                                    <?= rupiah($t['jumlah_dibayar'] ?? $t['total_biaya']) ?>
+                                    <?php if ($t['ditanggung_asuransi'] > 0): ?>
+                                        <div style="font-size:11px; color:var(--text-muted); font-weight:normal;">Asuransi: <?= rupiah($t['ditanggung_asuransi']) ?></div>
+                                    <?php endif; ?>
+                                </td>
+                                <td class="text-center">
+                                    <a href="<?= base_url('kasir/kuitansi.php?id_pembayaran=' . $t['id_pembayaran']) ?>" class="btn btn-primary btn-sm w-100">
+                                        <i class="bx bx-printer"></i> Cetak Kuitansi
+                                    </a>
+                                </td>
+                            </tr>
+                            <?php else: ?>
                             <tr style="<?= !$is_lunas ? 'background:rgba(255,107,107,0.03);' : '' ?>">
                                 <td class="text-center">
                                     <span class="badge badge-primary font-bold" style="font-size:var(--text-sm);">
@@ -247,6 +394,7 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
                                     <?php endif; ?>
                                 </td>
                             </tr>
+                            <?php endif; ?>
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </tbody>
@@ -254,5 +402,5 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
         </div>
     </div>
     <?php
-}, 'dashboard_tagihan');
+}, $active_menu);
 
