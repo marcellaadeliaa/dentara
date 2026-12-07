@@ -26,6 +26,8 @@ render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mod
     $show_all_dates = ($tanggal_req === 'all' || $tanggal_req === '');
     $tanggal = (!$show_all_dates && preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_req)) ? $tanggal_req : ($show_all_dates ? '' : $today);
     $is_today = ($tanggal === $today);
+    $page = max(1, (int)($_GET['page'] ?? 1));
+    $per_page = in_array((int)($_GET['per_page'] ?? 0), [3, 5, 10, 20]) ? (int)$_GET['per_page'] : 5;
 
     // Cek shift kasir aktif
     $id_kasir = current_user()['id_pengguna'] ?? 0;
@@ -33,16 +35,7 @@ render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mod
     $stmt_shift->execute([$id_kasir]);
     $shift_aktif = $stmt_shift->fetch();
 
-    // Query Tagihan
-    $sql = "
-        SELECT 
-            t.*,
-            COALESCE(p.nama_pasien, r.nama_tamu) as nama_pasien,
-            p.no_rm, p.no_hp,
-            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.status as status_antrian,
-            d.id_dokter, u.nama_lengkap as nama_dokter,
-            pem.id_pembayaran, pem.no_kuitansi, pem.metode as metode_bayar, pem.jumlah_dibayar, pem.tanggal_bayar,
-            u_kas.nama_lengkap as nama_kasir
+    $from_where_sql = "
         FROM tagihan t
         LEFT JOIN antrian a ON t.id_antrian = a.id_antrian
         LEFT JOIN reservasi r ON a.id_reservasi = r.id_reservasi
@@ -56,29 +49,61 @@ render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mod
     $params = [];
 
     if ($status_filter !== 'semua') {
-        $sql .= " AND t.status = ?";
+        $from_where_sql .= " AND t.status = ?";
         $params[] = $status_filter;
     }
 
     if ($tanggal !== '') {
-        $sql .= " AND DATE(COALESCE(pem.tanggal_bayar, t.created_at)) = ?";
+        $from_where_sql .= " AND DATE(COALESCE(pem.tanggal_bayar, t.created_at)) = ?";
         $params[] = $tanggal;
     }
 
     if ($is_riwayat_mode && $metode_filter !== '') {
-        $sql .= " AND pem.metode = ?";
+        $from_where_sql .= " AND pem.metode = ?";
         $params[] = $metode_filter;
     }
 
     if ($q !== '') {
-        $sql .= " AND (p.nama_pasien LIKE ? OR r.nama_tamu LIKE ? OR p.no_rm LIKE ? OR pem.no_kuitansi LIKE ?)";
+        $from_where_sql .= " AND (p.nama_pasien LIKE ? OR r.nama_tamu LIKE ? OR p.no_rm LIKE ? OR pem.no_kuitansi LIKE ?)";
         $params[] = "%$q%";
         $params[] = "%$q%";
         $params[] = "%$q%";
         $params[] = "%$q%";
     }
 
-    $sql .= " ORDER BY CASE t.status WHEN 'belum_bayar' THEN 1 ELSE 2 END, t.id_tagihan DESC LIMIT 50";
+    // Hitung total baris & ringkasan seluruh halaman
+    $stmt_summary = $pdo->prepare("
+        SELECT 
+            COUNT(*) as total_rows,
+            COALESCE(SUM(COALESCE(pem.jumlah_dibayar, t.total_biaya)), 0) as sum_dibayar,
+            COALESCE(SUM(t.ditanggung_asuransi), 0) as sum_asuransi,
+            COALESCE(SUM(CASE WHEN LOWER(COALESCE(pem.metode, '')) = 'tunai' THEN COALESCE(pem.jumlah_dibayar, t.total_biaya) ELSE 0 END), 0) as sum_tunai,
+            COALESCE(SUM(CASE WHEN LOWER(COALESCE(pem.metode, '')) <> 'tunai' THEN COALESCE(pem.jumlah_dibayar, t.total_biaya) ELSE 0 END), 0) as sum_nontunai
+        {$from_where_sql}
+    ");
+    $stmt_summary->execute($params);
+    $summary = $stmt_summary->fetch();
+    $total_rows = (int)($summary['total_rows'] ?? 0);
+    $total_pages = max(1, (int)ceil($total_rows / $per_page));
+    if ($page > $total_pages) {
+        $page = $total_pages;
+    }
+    $offset = ($page - 1) * $per_page;
+
+    // Query Tagihan Terpaginasi
+    $sql = "
+        SELECT 
+            t.*,
+            COALESCE(p.nama_pasien, r.nama_tamu) as nama_pasien,
+            p.no_rm, p.no_hp,
+            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.status as status_antrian,
+            d.id_dokter, u.nama_lengkap as nama_dokter,
+            pem.id_pembayaran, pem.no_kuitansi, pem.metode as metode_bayar, pem.jumlah_dibayar, pem.tanggal_bayar,
+            u_kas.nama_lengkap as nama_kasir
+        {$from_where_sql}
+        ORDER BY CASE t.status WHEN 'belum_bayar' THEN 1 ELSE 2 END, t.id_tagihan DESC
+        LIMIT {$per_page} OFFSET {$offset}
+    ";
 
     $stmt = $pdo->prepare($sql);
     $stmt->execute($params);
@@ -95,22 +120,12 @@ render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mod
     ");
     $stmt_stat->execute([$today, $today]);
     $stat = $stmt_stat->fetch();
-    // Ringkasan khusus mode Riwayat Kuitansi Lunas
-    $riwayat_total_trx = count($tagihans);
-    $riwayat_total_dibayar = 0;
-    $riwayat_total_asuransi = 0;
-    $riwayat_tunai = 0;
-    $riwayat_nontunai = 0;
-    foreach ($tagihans as $row) {
-        $dibayar = (float)($row['jumlah_dibayar'] ?? $row['total_biaya']);
-        $riwayat_total_dibayar += $dibayar;
-        $riwayat_total_asuransi += (float)($row['ditanggung_asuransi'] ?? 0);
-        if (strtolower((string)($row['metode_bayar'] ?? '')) === 'tunai') {
-            $riwayat_tunai += $dibayar;
-        } else {
-            $riwayat_nontunai += $dibayar;
-        }
-    }
+    // Ringkasan khusus mode Riwayat Kuitansi Lunas (akurat lintas seluruh halaman)
+    $riwayat_total_trx = $total_rows;
+    $riwayat_total_dibayar = (float)($summary['sum_dibayar'] ?? 0);
+    $riwayat_total_asuransi = (float)($summary['sum_asuransi'] ?? 0);
+    $riwayat_tunai = (float)($summary['sum_tunai'] ?? 0);
+    $riwayat_nontunai = (float)($summary['sum_nontunai'] ?? 0);
     ?>
 
     <?php if ($is_riwayat_mode): ?>
@@ -234,6 +249,7 @@ render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mod
                 <?php if ($is_riwayat_mode): ?>
                     <input type="hidden" name="status" value="lunas">
                 <?php endif; ?>
+                <input type="hidden" name="per_page" value="<?= $per_page ?>">
                 <input type="text" name="q" class="form-control" style="max-width:250px;" placeholder="Cari nama pasien / RM / No Kuitansi..." value="<?= e($q) ?>">
                 <?php if ($is_riwayat_mode): ?>
                     <select name="metode" class="form-select" style="max-width:170px;">
@@ -399,6 +415,76 @@ render_staff_layout($page_title, function() use ($status_filter, $is_riwayat_mod
                     <?php endif; ?>
                 </tbody>
             </table>
+        </div>
+    </div>
+
+    <!-- Kontrol Pagination -->
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mt-4 p-3 card" style="background:var(--surface); border:1px solid var(--border-color); border-radius:10px;">
+        <div class="text-muted" style="font-size:13px;">
+            <?php if ($total_rows > 0): ?>
+                Menampilkan <strong><?= $offset + 1 ?></strong> - <strong><?= min($offset + $per_page, $total_rows) ?></strong> dari <strong><?= $total_rows ?></strong> <?= $is_riwayat_mode ? 'kuitansi' : 'tagihan' ?>
+            <?php else: ?>
+                Menampilkan 0 data
+            <?php endif; ?>
+        </div>
+
+        <div class="d-flex align-items-center gap-3 flex-wrap">
+            <!-- Dropdown Baris per Halaman -->
+            <form method="GET" action="<?= base_url('kasir/dashboard_tagihan.php') ?>" class="d-flex align-items-center gap-2">
+                <input type="hidden" name="status" value="<?= e($status_filter) ?>">
+                <input type="hidden" name="tanggal" value="<?= e($show_all_dates ? 'all' : $tanggal) ?>">
+                <?php if ($q !== ''): ?>
+                    <input type="hidden" name="q" value="<?= e($q) ?>">
+                <?php endif; ?>
+                <?php if ($is_riwayat_mode && $metode_filter !== ''): ?>
+                    <input type="hidden" name="metode" value="<?= e($metode_filter) ?>">
+                <?php endif; ?>
+                <span style="font-size:12px; color:var(--text-muted);">Per halaman:</span>
+                <select name="per_page" onchange="this.form.submit()" class="form-select" style="font-size:12px; padding:4px 8px; border-radius:6px; cursor:pointer; width:auto;">
+                    <option value="3" <?= $per_page === 3 ? 'selected' : '' ?>>3</option>
+                    <option value="5" <?= $per_page === 5 ? 'selected' : '' ?>>5</option>
+                    <option value="10" <?= $per_page === 10 ? 'selected' : '' ?>>10</option>
+                    <option value="20" <?= $per_page === 20 ? 'selected' : '' ?>>20</option>
+                </select>
+            </form>
+
+            <!-- Tombol Navigasi Halaman -->
+            <nav aria-label="Navigasi Halaman">
+                <ul class="d-flex gap-1" style="list-style:none; margin:0; padding:0;">
+                    <li>
+                        <?php if ($page > 1): ?>
+                            <a href="<?= base_url('kasir/dashboard_tagihan.php?' . http_build_query(array_merge($_GET, ['page' => $page - 1, 'per_page' => $per_page]))) ?>" class="btn btn-secondary btn-sm" style="padding:6px 12px; border-radius:6px; font-size:12px; text-decoration:none;">
+                                <i class="bx bx-chevron-left"></i> Sebelumnya
+                            </a>
+                        <?php else: ?>
+                            <span class="btn btn-secondary btn-sm" style="padding:6px 12px; border-radius:6px; font-size:12px; opacity:0.5; pointer-events:none;">
+                                <i class="bx bx-chevron-left"></i> Sebelumnya
+                            </span>
+                        <?php endif; ?>
+                    </li>
+
+                    <?php for ($p = 1; $p <= $total_pages; $p++): ?>
+                        <li>
+                            <a href="<?= base_url('kasir/dashboard_tagihan.php?' . http_build_query(array_merge($_GET, ['page' => $p, 'per_page' => $per_page]))) ?>"
+                               style="display:inline-flex; align-items:center; justify-content:center; min-width:32px; height:32px; padding:0 8px; border-radius:6px; font-size:12px; font-weight:<?= $p === $page ? '700' : '500' ?>; text-decoration:none; background:<?= $p === $page ? '#0F766E' : '#FFFFFF' ?>; color:<?= $p === $page ? '#FFFFFF' : '#1E293B' ?>; border:1px solid <?= $p === $page ? '#0F766E' : '#CBD5E1' ?>;">
+                                <?= $p ?>
+                            </a>
+                        </li>
+                    <?php endfor; ?>
+
+                    <li>
+                        <?php if ($page < $total_pages): ?>
+                            <a href="<?= base_url('kasir/dashboard_tagihan.php?' . http_build_query(array_merge($_GET, ['page' => $page + 1, 'per_page' => $per_page]))) ?>" class="btn btn-secondary btn-sm" style="padding:6px 12px; border-radius:6px; font-size:12px; text-decoration:none;">
+                                Berikutnya <i class="bx bx-chevron-right"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="btn btn-secondary btn-sm" style="padding:6px 12px; border-radius:6px; font-size:12px; opacity:0.5; pointer-events:none;">
+                                Berikutnya <i class="bx bx-chevron-right"></i>
+                            </span>
+                        <?php endif; ?>
+                    </li>
+                </ul>
+            </nav>
         </div>
     </div>
     <?php
