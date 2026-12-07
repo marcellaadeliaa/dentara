@@ -178,13 +178,18 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
     @media print {
         @page {
             size: A4 portrait;
-            margin: 10mm 14mm 10mm 14mm;
+            margin: 12mm 12mm 12mm 12mm;
         }
-        body {
+        * {
+            box-sizing: border-box !important;
+        }
+        html, body {
             background: #FFFFFF !important;
             color: #0F172A !important;
             font-family: 'Nunito', Arial, sans-serif !important;
-            font-size: 9.5pt !important;
+            font-size: 9pt !important;
+            margin: 0 !important;
+            padding: 0 !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
         }
@@ -206,6 +211,7 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
         .print-document-sheet {
             display: none !important;
             width: 100% !important;
+            padding: 6mm 8mm !important;
             background: #FFFFFF !important;
             color: #0F172A !important;
         }
@@ -226,56 +232,62 @@ render_staff_layout('Fee Sharing Dokter', function() use ($periode) {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        border-bottom: 2.5px solid #1E293B;
+        gap: 16px;
+        border-bottom: 2.5px solid #0F172A;
         padding-bottom: 10px;
         margin-bottom: 14px;
     }
     .print-kop-brand {
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 12px;
+        flex: 1;
+        min-width: 0;
     }
     .print-kop-brand .logo-img {
-        width: 60px;
-        height: 60px;
+        width: 56px;
+        height: 56px;
         object-fit: contain;
     }
     .print-kop-info h1 {
-        font-size: 17pt;
+        font-size: 15pt;
         font-weight: 800;
         margin: 0;
         color: #0F172A;
         font-family: 'Fredoka', 'Nunito', sans-serif;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.4px;
     }
     .print-kop-info .tagline {
-        font-size: 8pt;
+        font-size: 7.5pt;
         font-weight: 700;
-        color: #2BB5A0;
-        letter-spacing: 0.8px;
-        margin-top: 1px;
+        color: #0D9488;
+        letter-spacing: 0.6px;
+        margin-top: 2px;
     }
     .print-kop-info p {
-        font-size: 8pt;
+        font-size: 7.5pt;
         margin: 2px 0 0 0;
         color: #475569;
     }
     .print-kop-badge {
         text-align: right;
+        flex-shrink: 0;
+        white-space: nowrap;
     }
     .print-kop-badge .doc-title-badge {
-        font-size: 8.5pt;
-        font-weight: 700;
+        font-size: 7.5pt;
+        font-weight: 800;
         color: #0F172A;
         background: #F1F5F9;
         padding: 4px 10px;
-        border-radius: 6px;
+        border-radius: 5px;
         display: inline-block;
-        border: 1px solid #CBD5E1;
+        border: 1px solid #94A3B8;
+        letter-spacing: 0.3px;
     }
     .print-kop-badge .doc-meta {
         font-size: 7.5pt;
-        color: #64748B;
+        color: #475569;
         margin-top: 3px;
     }
 
