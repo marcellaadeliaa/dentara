@@ -174,7 +174,7 @@ render_staff_layout('Fee Sharing & Rincian Pasien', function() use ($id_dokter, 
                 <div style="font-size:9pt; color:#475569;">Laporan Transparansi Jasa Medis &amp; Rincian Pasien Dokter</div>
             </div>
             <div style="text-align:right; font-size:9pt;">
-                <div><strong><?= e($dokter['nama_lengkap'] ?? '-') ?></strong> (<?= e($dokter['spesialisasi'] ?? '-') ?>)</div>
+                <div><strong><?= e($dokter['nama_lengkap'] ?? '-') ?></strong> (<?= e(format_spesialisasi_dokter($dokter['spesialisasi'] ?? '')) ?>)</div>
                 <div>Periode: <?= tanggal_indo($periode . '-01') ?></div>
             </div>
         </div>
@@ -215,7 +215,7 @@ render_staff_layout('Fee Sharing & Rincian Pasien', function() use ($id_dokter, 
                 <select name="id_dokter" class="form-select" style="max-width:260px;" onchange="this.form.submit()">
                     <?php foreach ($all_dokters as $ad): ?>
                         <option value="<?= (int)$ad['id_dokter'] ?>" <?= (int)$ad['id_dokter'] === $id_dokter ? 'selected' : '' ?>>
-                            <?= e($ad['nama_lengkap']) ?> (<?= e($ad['spesialisasi']) ?>)
+                            <?= e($ad['nama_lengkap']) ?> (<?= e(format_spesialisasi_dokter($ad['spesialisasi'])) ?>)
                         </option>
                     <?php endforeach; ?>
                 </select>

@@ -10,9 +10,37 @@ require_once __DIR__ . '/auth.php';
 
 function render_public_layout(string $title, callable $content_callback, string $active_page = ''): void {
     global $pdo;
-    $flash = get_flash();
 
-    // Ambil info klinik untuk footer
+    // Pastikan CSRF token sudah siap & baca flash lalu lepaskan lock session agar
+    // navigasi SPA / prefetch paralel tidak saling menunggu file session PHP.
+    csrf_token();
+    $flash = get_flash();
+    $is_staff_session = !empty($_SESSION['id_pengguna']) && !empty($_SESSION['role']);
+    $staff_role = $_SESSION['role'] ?? '';
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+
+    // Mode SPA Partial Ringan: jika dipanggil oleh SPA engine dari shell publik yang sama,
+    // kirim hanya konten #content-area tanpa query footer, <head>, navbar, dan footer penuh.
+    $is_spa_partial = (($_SERVER['HTTP_X_DENTARA_SPA'] ?? '') === '1')
+        && (($_SERVER['HTTP_X_DENTARA_SHELL'] ?? '') === 'public');
+
+    if ($is_spa_partial) {
+        header('X-Dentara-Partial: 1');
+        header('Vary: X-Dentara-SPA, X-Dentara-Shell');
+        ?>
+<div data-dentara-spa="1" data-shell="public" data-title="<?= e($title . ' - DENTARA Klinik Gigi') ?>" data-active="<?= e($active_page) ?>">
+    <?php if ($flash): ?>
+    <script type="application/json" data-dentara-flash="1"><?= json_encode($flash) ?></script>
+    <?php endif; ?>
+    <main id="content-area"><?php $content_callback(); ?></main>
+</div>
+        <?php
+        return;
+    }
+
+    // Ambil info klinik untuk footer (hanya pada full page load)
     try {
         $stmt_k = $pdo->query("SELECT * FROM pengaturan_klinik LIMIT 1");
         $klinik = $stmt_k->fetch() ?: [
@@ -46,10 +74,13 @@ function render_public_layout(string $title, callable $content_callback, string 
     <!-- Fonts & CDNs -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://unpkg.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Nunito:wght@300;400;600;700;800&display=swap" rel="stylesheet">
     <link href="https://unpkg.com/boxicons@2.1.4/css/boxicons.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
 
     <!-- Dentara CSS -->
     <link rel="stylesheet" href="<?= base_url('assets/css/design_tokens.css?v=' . (@filemtime(__DIR__ . '/../assets/css/design_tokens.css') ?: '1.2')) ?>">
@@ -70,12 +101,12 @@ function render_public_layout(string $title, callable $content_callback, string 
 
             <!-- Nav Links -->
             <nav class="nav-menu">
-                <a href="<?= base_url('index.php') ?>" class="nav-link-public <?= $active_page === 'beranda' ? 'text-primary font-bold' : '' ?>">Beranda</a>
-                <a href="<?= base_url('layanan.php') ?>" class="nav-link-public <?= $active_page === 'layanan' ? 'text-primary font-bold' : '' ?>">Layanan & Tarif</a>
-                <a href="<?= base_url('dokter.php') ?>" class="nav-link-public <?= $active_page === 'dokter' ? 'text-primary font-bold' : '' ?>">Dokter & Jadwal</a>
-                <a href="<?= base_url('tracker.php') ?>" class="nav-link-public <?= $active_page === 'tracker' ? 'text-primary font-bold' : '' ?>">Live Antrean</a>
-                <a href="<?= base_url('artikel.php') ?>" class="nav-link-public <?= $active_page === 'artikel' ? 'text-primary font-bold' : '' ?>">Edukasi Gigi</a>
-                <a href="<?= base_url('faq.php') ?>" class="nav-link-public <?= $active_page === 'faq' ? 'text-primary font-bold' : '' ?>">FAQ</a>
+                <a href="<?= base_url('index.php') ?>" data-nav-key="beranda" class="nav-link-public <?= $active_page === 'beranda' ? 'active' : '' ?>">Beranda</a>
+                <a href="<?= base_url('layanan.php') ?>" data-nav-key="layanan" class="nav-link-public <?= $active_page === 'layanan' ? 'active' : '' ?>">Layanan & Tarif</a>
+                <a href="<?= base_url('dokter.php') ?>" data-nav-key="dokter" class="nav-link-public <?= $active_page === 'dokter' ? 'active' : '' ?>">Dokter & Jadwal</a>
+                <a href="<?= base_url('tracker.php') ?>" data-nav-key="tracker" class="nav-link-public <?= $active_page === 'tracker' ? 'active' : '' ?>">Live Antrean</a>
+                <a href="<?= base_url('artikel.php') ?>" data-nav-key="artikel" class="nav-link-public <?= $active_page === 'artikel' ? 'active' : '' ?>">Edukasi Gigi</a>
+                <a href="<?= base_url('faq.php') ?>" data-nav-key="faq" class="nav-link-public <?= $active_page === 'faq' ? 'active' : '' ?>">FAQ</a>
             </nav>
 
             <!-- Actions -->
@@ -85,9 +116,9 @@ function render_public_layout(string $title, callable $content_callback, string 
                     <i class="bx bx-moon"></i>
                 </button>
 
-                <?php if (!empty($_SESSION['id_pengguna']) && !empty($_SESSION['role'])): ?>
-                    <a href="<?= get_dashboard_redirect($_SESSION['role']) ?>" class="btn btn-primary btn-sm" style="font-weight:750; box-shadow:0 2px 8px rgba(43,181,160,0.3);">
-                        <i class="bx bxs-dashboard"></i> Portal <?= ucfirst($_SESSION['role']) ?>
+                <?php if ($is_staff_session): ?>
+                    <a href="<?= get_dashboard_redirect($staff_role) ?>" class="btn btn-primary btn-sm" style="font-weight:750; box-shadow:0 2px 8px rgba(43,181,160,0.3);">
+                        <i class="bx bxs-dashboard"></i> Portal <?= ucfirst($staff_role) ?>
                     </a>
                 <?php else: ?>
                     <a href="<?= base_url('login_pasien.php') ?>" class="btn btn-secondary btn-sm">

@@ -7,6 +7,9 @@
 header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/../includes/helpers.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 require_once __DIR__ . '/../includes/db_connect.php';
 
 $dokter_id = (int)($_GET['dokter'] ?? 0);
@@ -46,6 +49,7 @@ try {
             $masked[] = (strlen($w) > 2) ? substr($w, 0, 2) . '***' : $w;
         }
         $current['nama_pasien_masked'] = implode(' ', $masked);
+        $current['spesialisasi_label'] = format_spesialisasi_dokter($current['spesialisasi'] ?? '');
         $current['kode_antrian_display'] = format_kode_antrian($current['kode_antrian'] ?? null, (int)$current['nomor_antrian'], $ruang['prefix']);
         $current['kode_ruangan'] = $current['kode_ruangan'] ?: $ruang['kode_ruangan'];
         $current['nama_ruangan'] = $current['nama_ruangan'] ?: $ruang['nama_ruangan'];

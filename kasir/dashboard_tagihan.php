@@ -198,7 +198,7 @@ render_staff_layout('Kasir & Tagihan Pasien', function() {
                                     </div>
                                 </td>
                                 <td>
-                                    <div>Dr. <?= e($t['nama_dokter'] ?: 'Dokter Klinik') ?></div>
+                                    <div><?= e(format_nama_dokter($t['nama_dokter'] ?: 'Dokter Klinik')) ?></div>
                                 </td>
                                 <td class="text-end" style="font-size:12px;">
                                     <div>Konsul: <?= rupiah($t['biaya_konsultasi']) ?></div>

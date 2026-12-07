@@ -148,7 +148,7 @@ render_patient_layout('Riwayat Rekam Medis', function() use ($id_pasien_aktif) {
                             <i class="bx bx-calendar"></i> <?= tanggal_indo($rm['tanggal_periksa'], true) ?>
                         </span>
                         <span class="text-muted" style="font-size:13px;">
-                            Diperiksa oleh: <strong><?= e($rm['nama_dokter']) ?></strong> (<?= e($rm['spesialisasi']) ?>)
+                            Diperiksa oleh: <strong><?= e($rm['nama_dokter']) ?></strong> (<?= e(format_spesialisasi_dokter($rm['spesialisasi'])) ?>)
                         </span>
                     </div>
 

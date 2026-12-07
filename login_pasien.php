@@ -16,6 +16,44 @@ $is_patient_logged_in = !empty($_SESSION['id_akun_pasien']);
 $current_patient = current_patient_account();
 
 $flash = get_flash();
+
+// Ambil daftar akun pasien demo yang menggunakan password default 'password123'
+$demo_patient_accounts = [];
+try {
+    $rows_pa = $pdo->query("
+        SELECT a.id_akun, a.email, a.password
+        FROM akun_pasien a
+        ORDER BY a.id_akun ASC
+    ")->fetchAll();
+    $stmt_sub = $pdo->prepare("
+        SELECT nama_pasien, hubungan_keluarga, alergi_obat, kondisi_medis
+        FROM pasien
+        WHERE id_akun = ?
+        ORDER BY FIELD(hubungan_keluarga, 'Diri Sendiri') DESC, id_pasien ASC
+    ");
+    foreach ($rows_pa as $pa) {
+        if (!password_verify('password123', (string)$pa['password'])) {
+            continue;
+        }
+        $stmt_sub->execute([(int)$pa['id_akun']]);
+        $subs = $stmt_sub->fetchAll();
+        if (empty($subs)) continue;
+        $primary = $subs[0]['nama_pasien'];
+        $extra = [];
+        if (count($subs) > 1) {
+            $childNames = array_map(fn($s) => explode(' ', trim($s['nama_pasien']))[0], array_slice($subs, 1));
+            $extra[] = 'Keluarga & ' . implode(', ', $childNames);
+        } elseif (!empty($subs[0]['alergi_obat']) && $subs[0]['alergi_obat'] !== '-') {
+            $extra[] = 'Alergi ' . $subs[0]['alergi_obat'];
+        }
+        $demo_patient_accounts[] = [
+            'email' => $pa['email'],
+            'label' => $primary . (!empty($extra) ? ' (' . implode(' • ', $extra) . ')' : ''),
+        ];
+    }
+} catch (Exception $e) {
+    $demo_patient_accounts = [];
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -121,19 +159,36 @@ $flash = get_flash();
                         </div>
                         <span style="font-size:11px; color:#64748B;">Pass: <code>password123</code></span>
                     </div>
-                    <div style="display:flex; flex-direction:column; gap:6px;">
-                        <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('ahmad.dahlan@example.com')" style="background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
-                            <span>👤 Ahmad Dahlan (Keluarga & Kenzo)</span>
-                            <span class="badge badge-mint" style="font-size:10px;">Masuk &rarr;</span>
-                        </button>
-                        <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('rara.amelia@example.com')" style="background:#F5F3FF; color:#6D28D9; border:1px solid #DDD6FE; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
-                            <span>👤 Ibu Rara Amelia (Reservasi Aktif)</span>
-                            <span class="badge badge-purple" style="font-size:10px;">Masuk &rarr;</span>
-                        </button>
-                        <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('dedi.mulyadi@example.com')" style="background:#FFFBEB; color:#B45309; border:1px solid #FDE68A; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
-                            <span>👤 Bpk. Dedi Mulyadi (Alergi &amp; Hipertensi)</span>
-                            <span class="badge badge-warning" style="font-size:10px;">Masuk &rarr;</span>
-                        </button>
+                    <div style="display:flex; flex-direction:column; gap:6px; max-height:190px; overflow-y:auto; padding-right:2px;">
+                        <?php if (!empty($demo_patient_accounts)):
+                            $palettes = [
+                                ['bg' => '#EFF6FF', 'fg' => '#1D4ED8', 'bd' => '#BFDBFE', 'badge' => 'badge-mint'],
+                                ['bg' => '#F5F3FF', 'fg' => '#6D28D9', 'bd' => '#DDD6FE', 'badge' => 'badge-purple'],
+                                ['bg' => '#FFFBEB', 'fg' => '#B45309', 'bd' => '#FDE68A', 'badge' => 'badge-warning'],
+                                ['bg' => '#ECFDF5', 'fg' => '#047857', 'bd' => '#A7F3D0', 'badge' => 'badge-success'],
+                                ['bg' => '#F0F9FF', 'fg' => '#0369A1', 'bd' => '#BAE6FD', 'badge' => 'badge-info'],
+                            ];
+                            foreach ($demo_patient_accounts as $idx => $dpa):
+                                $pal = $palettes[$idx % count($palettes)];
+                        ?>
+                            <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('<?= e($dpa['email']) ?>')" style="background:<?= $pal['bg'] ?>; color:<?= $pal['fg'] ?>; border:1px solid <?= $pal['bd'] ?>; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
+                                <span>👤 <?= e($dpa['label']) ?></span>
+                                <span class="badge <?= $pal['badge'] ?>" style="font-size:10px;">Masuk &rarr;</span>
+                            </button>
+                        <?php endforeach; else: ?>
+                            <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('ahmad.dahlan@example.com')" style="background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
+                                <span>👤 Ahmad Dahlan (Keluarga &amp; Kenzo)</span>
+                                <span class="badge badge-mint" style="font-size:10px;">Masuk &rarr;</span>
+                            </button>
+                            <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('rara.amelia@example.com')" style="background:#F5F3FF; color:#6D28D9; border:1px solid #DDD6FE; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
+                                <span>👤 Ibu Rara Amelia (Keluarga &amp; Naura)</span>
+                                <span class="badge badge-purple" style="font-size:10px;">Masuk &rarr;</span>
+                            </button>
+                            <button type="button" class="btn btn-sm text-left d-flex align-items-center justify-content-between" onclick="quickLoginPatient('dedi.mulyadi@example.com')" style="background:#FFFBEB; color:#B45309; border:1px solid #FDE68A; font-weight:700; border-radius:8px; padding:6px 12px; font-size:12px;">
+                                <span>👤 Bpk. Dedi Mulyadi (Alergi &amp; Hipertensi)</span>
+                                <span class="badge badge-warning" style="font-size:10px;">Masuk &rarr;</span>
+                            </button>
+                        <?php endif; ?>
                     </div>
                 </div>
 

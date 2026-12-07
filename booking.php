@@ -110,12 +110,12 @@ render_public_layout('Reservasi Janji Temu Online', function() {
 
             <div class="grid grid-cols-2 gap-4 mb-4">
                 <div class="form-group">
-                    <label class="form-label required">Dokter Spesialis</label>
+                    <label class="form-label required">Dokter Gigi / Spesialis</label>
                     <select name="id_dokter" id="booking-dokter" class="form-control" required onchange="cekKuotaJadwal()">
                         <option value="">-- Pilih Dokter Gigi --</option>
                         <?php foreach ($dokters as $doc): ?>
                             <option value="<?= $doc['id_dokter'] ?>" <?= $selected_dokter === (int)$doc['id_dokter'] ? 'selected' : '' ?>>
-                                <?= e($doc['nama_lengkap']) ?> (Spesialis <?= e($doc['spesialisasi']) ?>)
+                                <?= e($doc['nama_lengkap']) ?> (<?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?>)
                             </option>
                         <?php endforeach; ?>
                     </select>

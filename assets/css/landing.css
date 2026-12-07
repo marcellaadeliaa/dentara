@@ -46,10 +46,26 @@
   font-size: var(--text-sm);
   font-weight: 700;
   color: var(--text-main);
+  position: relative;
+  padding: 6px 2px;
   transition: color var(--transition-fast);
 }
-.nav-link-public:hover {
+.nav-link-public:hover,
+.nav-link-public.active {
   color: var(--primary);
+}
+.nav-link-public.active {
+  font-weight: 800;
+}
+.nav-link-public.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--primary);
 }
 
 /* ====================================================================

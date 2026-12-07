@@ -153,7 +153,7 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
                             <?php endif; ?>
                         </div>
                         <div style="font-weight:700; font-size:14px;"><?= e($tp['rencana']) ?></div>
-                        <div style="font-size:12px; color:var(--text-muted);"><?= e($tp['nama_dokter']) ?> (Spesialis <?= e($tp['spesialisasi']) ?>)</div>
+                        <div style="font-size:12px; color:var(--text-muted);"><?= e($tp['nama_dokter']) ?> (<?= e(format_spesialisasi_dokter($tp['spesialisasi'])) ?>)</div>
                     </div>
                     <div>
                         <?php if ($sudah_dibooking): ?>
@@ -216,7 +216,7 @@ render_patient_layout('Daftar Janji Temu', function() use ($id_pasien_aktif) {
                     <div>
                         <span class="text-muted" style="display:block; font-size:12px;">Dokter Pemeriksa</span>
                         <strong><?= e($res['nama_dokter']) ?></strong>
-                        <span style="display:block; font-size:12px; color:var(--accent);">Spesialis <?= e($res['spesialisasi']) ?></span>
+                        <span style="display:block; font-size:12px; color:var(--accent);"><?= e(format_spesialisasi_dokter($res['spesialisasi'])) ?></span>
                         <span style="display:block; font-size:12px; color:var(--primary); font-weight:600; margin-top:2px;"><i class="bx bx-door-open"></i> <?= e($nama_ruang_res) ?></span>
                     </div>
 

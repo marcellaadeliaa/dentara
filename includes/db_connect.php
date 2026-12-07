@@ -4,7 +4,7 @@
  * File: includes/db_connect.php
  */
 
-$db_host = 'localhost';
+$db_host = '127.0.0.1';
 $db_name = 'dentara';
 $db_user = 'root';
 $db_pass = '';

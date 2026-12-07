@@ -37,13 +37,21 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
     $stmt_layanan = $pdo->query("SELECT * FROM layanan WHERE status = 'aktif' ORDER BY id_layanan ASC LIMIT 6");
     $layanan_list = $stmt_layanan->fetchAll();
 
-    // 4. Dokter Praktik
+    // 4. Dokter Praktik & Total Dokter Aktif
+    $total_dokter = (int)$pdo->query("
+        SELECT COUNT(*)
+        FROM dokter d
+        JOIN pengguna p ON d.id_pengguna = p.id_pengguna
+        WHERE p.status = 'aktif'
+    ")->fetchColumn();
+
     $stmt_doc = $pdo->query("
         SELECT d.*, p.nama_lengkap, p.email, p.no_hp 
         FROM dokter d 
         JOIN pengguna p ON d.id_pengguna = p.id_pengguna 
         WHERE p.status = 'aktif' 
-        LIMIT 3
+        ORDER BY d.id_dokter ASC
+        LIMIT 6
     ");
     $dokter_list = $stmt_doc->fetchAll();
 
@@ -122,8 +130,8 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
                 <p>Pasien Telah Tersenyum</p>
             </div>
             <div class="stat-item">
-                <h3 id="stat-dokter">8</h3>
-                <p>Dokter Gigi Spesialis</p>
+                <h3 id="stat-dokter"><?= $total_dokter ?></h3>
+                <p>Dokter Gigi &amp; Spesialis</p>
             </div>
             <div class="stat-item">
                 <h3 id="stat-tahun">6</h3>
@@ -209,7 +217,7 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
             <div class="step-card">
                 <div class="step-number">1</div>
                 <h4 style="font-size:18px; margin-bottom:8px;">Booking Online</h4>
-                <p class="text-muted" style="font-size:13px;">Pilih dokter spesialis, layanan, dan waktu yang pas untuk Anda.</p>
+                <p class="text-muted" style="font-size:13px;">Pilih dokter gigi, layanan, dan waktu yang pas untuk Anda.</p>
             </div>
             <div class="step-card">
                 <div class="step-number">2</div>
@@ -234,7 +242,7 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
 <section class="container" style="margin-top:80px;">
     <div class="text-center mb-6">
         <span class="badge badge-mint mb-2">TIM MEDIS KAMI</span>
-        <h2 style="font-size:clamp(24px, 3.5vw, 36px);">Dokter Gigi Spesialis Berpengalaman</h2>
+        <h2 style="font-size:clamp(24px, 3.5vw, 36px);">Tim Dokter Gigi &amp; Spesialis Berpengalaman</h2>
         <p class="text-muted">Mengutamakan diagnosis akurat, transparansi rencana tindakan, dan sentuhan kehangatan.</p>
     </div>
 
@@ -245,7 +253,7 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
                 <i class="bx bxs-user"></i>
             </div>
             <h3 style="font-size:18px; margin-bottom:4px;"><?= e($doc['nama_lengkap']) ?></h3>
-            <span class="badge badge-purple mb-3">Spesialis <?= e($doc['spesialisasi']) ?></span>
+            <span class="badge badge-purple mb-3"><?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?></span>
             <p class="text-muted" style="font-size:13px; line-height:1.6; margin-bottom:16px;">
                 <?= e($doc['bio']) ?>
             </p>
@@ -339,14 +347,16 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
                 <i class="bx bx-navigation"></i> Petunjuk Arah Google Maps
             </a>
         </div>
-        <div style="width:100%; height:320px; background:#E2E8F0;">
-            <iframe 
-                width="100%" 
-                height="100%" 
-                style="border:0;" 
-                loading="lazy" 
-                allowfullscreen 
-                src="https://maps.google.com/maps?q=<?= $klinik['latitude'] ?? '-6.885623' ?>,<?= $klinik['longitude'] ?? '107.613942' ?>&hl=id&z=15&output=embed">
+        <div style="width:100%; height:320px; background:#E2E8F0; position:relative; display:flex; align-items:center; justify-content:center;">
+            <iframe
+                id="dentara-gmap-iframe"
+                width="100%"
+                height="100%"
+                style="border:0;"
+                loading="lazy"
+                referrerpolicy="no-referrer-when-downgrade"
+                allowfullscreen
+                data-src="https://maps.google.com/maps?q=<?= $klinik['latitude'] ?? '-6.885623' ?>,<?= $klinik['longitude'] ?? '107.613942' ?>&hl=id&z=15&output=embed">
             </iframe>
         </div>
     </div>
@@ -365,10 +375,39 @@ function toggleFaq(card) {
     }
 }
 
+function initLandingMap() {
+    const mapFrame = document.getElementById('dentara-gmap-iframe');
+    if (!mapFrame || mapFrame.getAttribute('src')) return;
+    const mapUrl = mapFrame.getAttribute('data-src');
+    if (!mapUrl) return;
+
+    const loadMap = () => {
+        if (!mapFrame.getAttribute('src')) {
+            mapFrame.setAttribute('src', mapUrl);
+        }
+    };
+
+    if ('IntersectionObserver' in window) {
+        const obs = new IntersectionObserver((entries) => {
+            if (entries.some(e => e.isIntersecting)) {
+                loadMap();
+                obs.disconnect();
+            }
+        }, { rootMargin: '250px' });
+        obs.observe(mapFrame);
+        if (window.DENTARA && typeof DENTARA.onLeave === 'function') {
+            DENTARA.onLeave(() => obs.disconnect());
+        }
+    } else {
+        loadMap();
+    }
+}
+
 function initLandingStats() {
+    initLandingMap();
     if (window.DENTARA && typeof DENTARA.countUp === 'function') {
         DENTARA.countUp(document.getElementById('stat-kunjungan'), 1250, 1500);
-        DENTARA.countUp(document.getElementById('stat-dokter'), 8, 1000);
+        DENTARA.countUp(document.getElementById('stat-dokter'), <?= $total_dokter ?>, 1000);
         DENTARA.countUp(document.getElementById('stat-tahun'), 6, 800);
     }
 }

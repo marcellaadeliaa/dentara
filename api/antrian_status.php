@@ -7,6 +7,9 @@
 header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/../includes/helpers.php';
+if (session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+}
 require_once __DIR__ . '/../includes/db_connect.php';
 
 $today = date('Y-m-d');
@@ -81,9 +84,10 @@ try {
         unset($w);
 
         $result[] = [
-            'id_dokter'      => $doc_id,
-            'nama_dokter'    => $doc['nama_lengkap'],
-            'spesialisasi'   => $doc['spesialisasi'],
+            'id_dokter'          => $doc_id,
+            'nama_dokter'        => $doc['nama_lengkap'],
+            'spesialisasi'       => $doc['spesialisasi'],
+            'spesialisasi_label' => format_spesialisasi_dokter($doc['spesialisasi']),
             'kode_dokter'    => $ruang['kode_dokter'],
             'kode_ruangan'   => $ruang['kode_ruangan'],
             'nama_ruangan'   => $ruang['nama_ruangan'],

@@ -172,7 +172,7 @@ render_staff_layout('Registrasi Pasien Walk-In Langsung', function() {
                         $kd = strtoupper(trim((string)($doc['kode_dokter'] ?: 'D')));
                     ?>
                         <option value="<?= $doc['id_dokter'] ?>">
-                            <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?>) &bull; <?= e($nr) ?> [Kode: <?= e($kr . $kd) ?>-xxx] &bull; Jam: <?= substr($doc['jam_mulai'], 0, 5) ?> - <?= substr($doc['jam_selesai'], 0, 5) ?> WIB
+                            <?= e($doc['nama_lengkap']) ?> (<?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?>) &bull; <?= e($nr) ?> [Kode: <?= e($kr . $kd) ?>-xxx] &bull; Jam: <?= substr($doc['jam_mulai'], 0, 5) ?> - <?= substr($doc['jam_selesai'], 0, 5) ?> WIB
                         </option>
                     <?php endforeach; ?>
                 </select>

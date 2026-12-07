@@ -69,7 +69,7 @@ render_staff_layout('SLA Analytics & Waktu Pelayanan', function() {
     $count_valid = 0;
 
     foreach ($sla_dokters as $sd) {
-        $labels[] = 'Dr. ' . $sd['nama_lengkap'];
+        $labels[] = format_nama_dokter($sd['nama_lengkap']);
         $tunggu = round((float)($sd['avg_tunggu_menit'] ?? 0), 1);
         $periksa = round((float)($sd['avg_periksa_menit'] ?? 0), 1);
 
@@ -188,8 +188,8 @@ render_staff_layout('SLA Analytics & Waktu Pelayanan', function() {
                         $sla_text = ($tunggu <= 15) ? 'Sangat Baik' : (($tunggu <= 25) ? 'Standar' : 'Perlu Evaluasi');
                     ?>
                         <tr>
-                            <td><strong>Dr. <?= e($s['nama_lengkap']) ?></strong></td>
-                            <td><?= e($s['spesialisasi']) ?></td>
+                            <td><strong><?= e(format_nama_dokter($s['nama_lengkap'])) ?></strong></td>
+                            <td><?= e(format_spesialisasi_dokter($s['spesialisasi'])) ?></td>
                             <td class="text-center font-bold"><?= (int)$s['total_selesai'] ?> Pasien</td>
                             <td class="text-center font-bold" style="color:var(--accent-orange);"><?= $tunggu ?> Menit</td>
                             <td class="text-center font-bold text-primary"><?= $periksa ?> Menit</td>

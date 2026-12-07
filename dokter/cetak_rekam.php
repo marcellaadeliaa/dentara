@@ -134,7 +134,7 @@ if (!$id_rekam && !$id_antrian) {
                                 </td>
                                 <td>
                                     <strong><?= e($r['nama_dokter']) ?></strong>
-                                    <div style="font-size:12px; color:var(--text-muted);"><?= e($r['spesialisasi']) ?></div>
+                                    <div style="font-size:12px; color:var(--text-muted);"><?= e(format_spesialisasi_dokter($r['spesialisasi'])) ?></div>
                                 </td>
                                 <td>
                                     <strong><?= e($r['asesmen']) ?></strong>
@@ -843,8 +843,8 @@ $klinik = $stmt_k->fetch();
                         <td class="value">: <?= e($rm['nama_dokter']) ?></td>
                     </tr>
                     <tr>
-                        <td class="label">Spesialisasi</td>
-                        <td class="value">: Spesialis <?= e($rm['spesialisasi']) ?></td>
+                        <td class="label">Bidang / Spesialisasi</td>
+                        <td class="value">: <?= e(format_spesialisasi_dokter($rm['spesialisasi'])) ?></td>
                     </tr>
                     <tr>
                         <td class="label">No. STR Dokter</td>

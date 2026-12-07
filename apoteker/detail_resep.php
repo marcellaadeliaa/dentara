@@ -135,10 +135,10 @@ render_staff_layout('Detail Resep #' . $id_resep, function() use ($resep, $items
                 </h3>
                 <div class="row g-2" style="font-size:var(--text-sm);">
                     <div class="col-4 text-muted">Dokter:</div>
-                    <div class="col-8 font-bold">Dr. <?= e($resep['nama_dokter']) ?></div>
+                    <div class="col-8 font-bold"><?= e(format_nama_dokter($resep['nama_dokter'])) ?></div>
 
-                    <div class="col-4 text-muted">Spesialisasi:</div>
-                    <div class="col-8"><?= e($resep['spesialisasi']) ?></div>
+                    <div class="col-4 text-muted">Bidang / Spesialisasi:</div>
+                    <div class="col-8"><?= e(format_spesialisasi_dokter($resep['spesialisasi'])) ?></div>
 
                     <div class="col-4 text-muted">Nomor STR:</div>
                     <div class="col-8"><?= e($resep['no_str'] ?: '-') ?></div>

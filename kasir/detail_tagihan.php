@@ -219,7 +219,7 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
 
                 <div class="p-3 bg-light rounded" style="font-size:var(--text-xs);">
                     <div class="row g-2">
-                        <div class="col-6"><strong>Dokter Pemeriksa:</strong> Dr. <?= e($tagihan['nama_dokter']) ?></div>
+                        <div class="col-6"><strong>Dokter Pemeriksa:</strong> <?= e(format_nama_dokter($tagihan['nama_dokter'])) ?></div>
                         <div class="col-6"><strong>Antrean:</strong> <?= !empty($tagihan['nomor_antrian']) ? e(format_kode_antrian($tagihan['kode_antrian'] ?? null, (int)$tagihan['nomor_antrian'])) : '-' ?><?= !empty($tagihan['nama_ruangan']) ? ' (' . e($tagihan['nama_ruangan']) . ')' : '' ?></div>
                         <div class="col-6"><strong>Biaya Konsultasi:</strong> <?= rupiah($tagihan['biaya_konsultasi']) ?></div>
                         <div class="col-6"><strong>Biaya Administrasi:</strong> <?= rupiah($tagihan['biaya_admin']) ?></div>

@@ -67,7 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if ($bentrok) {
                 $jam_b = substr($bentrok['jam_mulai'], 0, 5) . '-' . substr($bentrok['jam_selesai'], 0, 5);
-                set_flash('warning', 'Jadwal Disimpan (Peringatan Bentrok Ruangan)', "Jadwal disimpan, tetapi ruang $kode_ruangan ($nama_ruangan) pada hari $hari bentrok dengan Dr. {$bentrok['nama_lengkap']} ($jam_b).");
+                set_flash('warning', 'Jadwal Disimpan (Peringatan Bentrok Ruangan)', "Jadwal disimpan, tetapi ruang $kode_ruangan ($nama_ruangan) pada hari $hari bentrok dengan " . format_nama_dokter($bentrok['nama_lengkap']) . " ($jam_b).");
             } else {
                 set_flash('success', 'Jadwal Disimpan', "Jadwal praktik hari $hari di $nama_ruangan ($kode_ruangan) berhasil disimpan.");
             }
@@ -159,7 +159,7 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
             if ((int)$ja['id_jadwal'] === (int)$jb['id_jadwal']) continue;
             if ((int)$ja['id_dokter'] === (int)$jb['id_dokter']) continue;
             if ($ja['hari'] === $jb['hari'] && strtoupper($ja['kode_ruangan']) === strtoupper($jb['kode_ruangan']) && $ja['jam_mulai'] < $jb['jam_selesai'] && $ja['jam_selesai'] > $jb['jam_mulai']) {
-                $bentrok_map[(int)$ja['id_jadwal']][] = 'Dr. ' . $jb['nama_lengkap'] . ' (' . substr($jb['jam_mulai'], 0, 5) . '-' . substr($jb['jam_selesai'], 0, 5) . ')';
+                $bentrok_map[(int)$ja['id_jadwal']][] = format_nama_dokter($jb['nama_lengkap']) . ' (' . substr($jb['jam_mulai'], 0, 5) . '-' . substr($jb['jam_selesai'], 0, 5) . ')';
             }
         }
     }
@@ -200,7 +200,7 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                 <option value="0">Semua Dokter</option>
                 <?php foreach ($dokters as $doc): ?>
                     <option value="<?= $doc['id_dokter'] ?>" <?= $id_filter_dokter === (int)$doc['id_dokter'] ? 'selected' : '' ?>>
-                        Dr. <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?>)
+                        <?= e(format_nama_dokter($doc['nama_lengkap'])) ?> (<?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?>)
                     </option>
                 <?php endforeach; ?>
             </select>
@@ -223,7 +223,7 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                 <thead>
                     <tr>
                         <th style="width:120px;">Hari</th>
-                        <th style="width:230px; min-width:200px;">Dokter Spesialis</th>
+                        <th style="width:230px; min-width:200px;">Dokter Gigi</th>
                         <th style="width:210px; min-width:190px;">Ruangan &amp; Kode</th>
                         <th style="width:190px; min-width:170px;">Jam Praktik</th>
                         <th class="text-center" style="width:120px;">Kuota / Hari</th>
@@ -250,8 +250,8 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                                     </strong>
                                 </td>
                                 <td>
-                                    <strong style="color:var(--text-main); font-size:14px;">Dr. <?= e($j['nama_lengkap']) ?></strong>
-                                    <div class="text-muted" style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;"><?= e($j['spesialisasi']) ?></div>
+                                    <strong style="color:var(--text-main); font-size:14px;"><?= e(format_nama_dokter($j['nama_lengkap'])) ?></strong>
+                                    <div class="text-muted" style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;"><?= e(format_spesialisasi_dokter($j['spesialisasi'])) ?></div>
                                 </td>
                                 <td>
                                     <div class="font-bold" style="font-size:13px;"><i class="bx bx-door-open text-primary"></i> <?= e($nama_ruang_j) ?></div>
@@ -279,7 +279,7 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                                     <button type="button" class="btn btn-ghost btn-sm text-primary" title="Edit Jadwal & Ruangan" onclick='bukaModalEditJadwal(<?= json_encode($j) ?>)'>
                                         <i class="bx bx-edit" style="font-size:18px;"></i>
                                     </button>
-                                    <form method="POST" class="d-inline" onsubmit="return confirm('Hapus jadwal hari <?= e($j['hari']) ?> untuk Dr. <?= e($j['nama_lengkap']) ?>?')">
+                                    <form method="POST" class="d-inline" onsubmit="return confirm('Hapus jadwal hari <?= e($j['hari']) ?> untuk <?= e(format_nama_dokter($j['nama_lengkap'])) ?>?')">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="action" value="hapus_jadwal">
                                         <input type="hidden" name="id_jadwal" value="<?= $j['id_jadwal'] ?>">
@@ -324,8 +324,8 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                         <?php foreach ($cutis as $c): ?>
                             <tr>
                                 <td>
-                                    <strong style="color:var(--text-main); font-size:14px;">Dr. <?= e($c['nama_lengkap']) ?></strong>
-                                    <div class="text-muted" style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;"><?= e($c['spesialisasi']) ?></div>
+                                    <strong style="color:var(--text-main); font-size:14px;"><?= e(format_nama_dokter($c['nama_lengkap'])) ?></strong>
+                                    <div class="text-muted" style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;"><?= e(format_spesialisasi_dokter($c['spesialisasi'])) ?></div>
                                 </td>
                                 <td>
                                     <div class="d-inline-flex align-items-center gap-1" style="background:#FFFBEB; border:1.5px solid #FDE68A; padding:5px 12px; border-radius:8px; font-size:12.5px; font-weight:700; color:#B45309; white-space:nowrap;">
@@ -373,7 +373,7 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                                     data-kode="<?= e($doc['kode_dokter'] ?: 'D') ?>"
                                     data-kr="<?= e($doc['kode_ruangan_default'] ?: 'R1') ?>"
                                     data-nr="<?= e($doc['ruangan_default'] ?: 'Ruang 1') ?>">
-                                Dr. <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?> — <?= e($doc['kode_dokter'] ?: '?') ?>)
+                                <?= e(format_nama_dokter($doc['nama_lengkap'])) ?> (<?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?> — <?= e($doc['kode_dokter'] ?: '?') ?>)
                             </option>
                         <?php endforeach; ?>
                     </select>
@@ -447,7 +447,7 @@ render_staff_layout('Jadwal Praktik & Cuti Dokter', function() {
                     <label class="form-label font-bold">Pilih Dokter <span class="text-danger">*</span></label>
                     <select name="id_dokter" class="form-select" required>
                         <?php foreach ($dokters as $doc): ?>
-                            <option value="<?= $doc['id_dokter'] ?>">Dr. <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?>)</option>
+                            <option value="<?= $doc['id_dokter'] ?>"><?= e(format_nama_dokter($doc['nama_lengkap'])) ?> (<?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?>)</option>
                         <?php endforeach; ?>
                     </select>
                 </div>

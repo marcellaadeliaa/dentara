@@ -13,6 +13,9 @@ window.DENTARA = window.DENTARA || {};
   // ====================================================================
   const ProgressBar = {
     el: null,
+    visible: false,
+    hideTimer: null,
+    resetTimer: null,
     init() {
       if (!this.el) {
         this.el = document.getElementById('spa-progress-bar');
@@ -25,22 +28,30 @@ window.DENTARA = window.DENTARA || {};
     },
     start() {
       this.init();
+      clearTimeout(this.hideTimer);
+      clearTimeout(this.resetTimer);
+      this.visible = true;
       this.el.style.opacity = '1';
-      this.el.style.width = '30%';
+      this.el.style.width = '35%';
     },
     advance() {
-      if (this.el) this.el.style.width = '75%';
+      if (this.el && this.visible) this.el.style.width = '78%';
     },
     finish() {
-      if (this.el) {
-        this.el.style.width = '100%';
-        setTimeout(() => {
-          this.el.style.opacity = '0';
-          setTimeout(() => {
-            if (this.el) this.el.style.width = '0%';
-          }, 300);
-        }, 200);
+      clearTimeout(this.hideTimer);
+      clearTimeout(this.resetTimer);
+      if (!this.el || !this.visible) {
+        this.visible = false;
+        return;
       }
+      this.visible = false;
+      this.el.style.width = '100%';
+      this.hideTimer = setTimeout(() => {
+        if (this.el) this.el.style.opacity = '0';
+        this.resetTimer = setTimeout(() => {
+          if (this.el) this.el.style.width = '0%';
+        }, 150);
+      }, 60);
     }
   };
 
@@ -186,9 +197,121 @@ window.DENTARA = window.DENTARA || {};
     : [];
   let currentAbortController = null;
   let navigationToken = 0;
+  let progressDelayTimer = null;
   let loadingDelayTimer = null;
   let enterAnimTimer = null;
   let appInitialized = false;
+
+  // Short-TTL in-memory prefetch cache for instant public menu switching
+  const prefetchCache = new Map();
+  const inFlightPrefetches = new Map();
+  let hoverPrefetchTimer = null;
+  const MAX_PREFETCH_ENTRIES = 20;
+
+  function getPrefetchPolicy(targetUrl, shellType) {
+    if (shellType !== 'public') return null;
+    const path = targetUrl.pathname;
+    if (
+      path.includes('logout.php') ||
+      path.includes('kuitansi.php') ||
+      path.includes('login_staff.php') ||
+      path.includes('login_pasien.php') ||
+      path.includes('daftar_pasien.php') ||
+      path.includes('/admin/') ||
+      path.includes('/dokter/') ||
+      path.includes('/resepsionis/') ||
+      path.includes('/apoteker/') ||
+      path.includes('/kasir/') ||
+      path.includes('/pasien/') ||
+      path.includes('/api/') ||
+      path.includes('/process/') ||
+      path.includes('/tv/')
+    ) {
+      return null;
+    }
+    if (path.endsWith('/tracker.php') || path.endsWith('/booking.php') || path.endsWith('/booking_sukses.php')) {
+      return { onHover: false, onPress: true, ttl: 3000 };
+    }
+    return { onHover: true, onPress: true, ttl: 15000 };
+  }
+
+  function clearPrefetchCache() {
+    prefetchCache.clear();
+  }
+
+  function setPrefetchCache(href, data, ttl) {
+    if (prefetchCache.size >= MAX_PREFETCH_ENTRIES) {
+      const oldestKey = prefetchCache.keys().next().value;
+      if (oldestKey) prefetchCache.delete(oldestKey);
+    }
+    prefetchCache.set(href, {
+      ...data,
+      expiresAt: Date.now() + ttl
+    });
+  }
+
+  function getCachedPage(href) {
+    const entry = prefetchCache.get(href);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      prefetchCache.delete(href);
+      return null;
+    }
+    return entry;
+  }
+
+  function fetchPagePayload(href, shellType, signal) {
+    return fetch(href, {
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        'X-Dentara-SPA': '1',
+        'X-Dentara-Shell': shellType
+      },
+      signal
+    }).then(async (response) => {
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status);
+      }
+      const htmlText = await response.text();
+      return {
+        htmlText,
+        finalUrl: response.url || href
+      };
+    });
+  }
+
+  function prefetchUrl(href, trigger) {
+    const shellType = getLayoutShellType(document);
+    let targetUrl;
+    try {
+      targetUrl = new URL(href, window.location.origin);
+    } catch (_) {
+      return;
+    }
+    if (targetUrl.origin !== window.location.origin) return;
+    if (targetUrl.href === window.location.href) return;
+
+    const policy = getPrefetchPolicy(targetUrl, shellType);
+    if (!policy) return;
+    if (trigger === 'hover' && !policy.onHover) return;
+    if (trigger === 'press' && !policy.onPress) return;
+
+    if (getCachedPage(targetUrl.href) || inFlightPrefetches.has(targetUrl.href)) {
+      return;
+    }
+
+    const reqPromise = fetchPagePayload(targetUrl.href, shellType)
+      .then((payload) => {
+        setPrefetchCache(targetUrl.href, payload, policy.ttl);
+        return payload;
+      })
+      .catch(() => null)
+      .finally(() => {
+        inFlightPrefetches.delete(targetUrl.href);
+      });
+
+    inFlightPrefetches.set(targetUrl.href, reqPromise);
+  }
 
   DENTARA.onLeave = function(fn) {
     if (typeof fn === 'function') {
@@ -276,7 +399,19 @@ window.DENTARA = window.DENTARA || {};
     return `${group}|${absHref}`;
   }
 
-  function syncNavigationState(doc, url) {
+  function syncNavigationState(doc, url, activeKey = '') {
+    if (activeKey) {
+      const publicLinks = document.querySelectorAll('.nav-link-public[data-nav-key]');
+      if (publicLinks.length > 0) {
+        publicLinks.forEach(pl => {
+          const isMatch = pl.getAttribute('data-nav-key') === activeKey;
+          pl.classList.toggle('active', isMatch);
+          pl.classList.remove('text-primary', 'font-bold');
+        });
+        return;
+      }
+    }
+
     const selector = '.nav-link, .patient-nav-item, .bottom-nav-link, .nav-link-public';
     const currentLinks = Array.from(document.querySelectorAll(selector));
     const fetchedLinks = Array.from(doc.querySelectorAll(selector));
@@ -293,7 +428,7 @@ window.DENTARA = window.DENTARA || {};
           absHref = new URL(href, window.location.origin).href;
         } catch (_) {}
         const key = getNavLinkGroupKey(fl, absHref);
-        if (fl.classList.contains('active')) {
+        if (fl.classList.contains('active') || fl.classList.contains('text-primary')) {
           activeTargets.add(key);
         }
         fetchedByKey.set(key, fl);
@@ -309,6 +444,9 @@ window.DENTARA = window.DENTARA || {};
         const key = getNavLinkGroupKey(cl, absHref);
 
         cl.classList.toggle('active', activeTargets.has(key));
+        if (cl.classList.contains('nav-link-public')) {
+          cl.classList.remove('text-primary', 'font-bold');
+        }
 
         const matchedFetched = fetchedByKey.get(key);
         if (matchedFetched) {
@@ -344,72 +482,120 @@ window.DENTARA = window.DENTARA || {};
       return;
     }
 
+    if (pushState && targetUrl.href === window.location.href) {
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+      } catch (_) {
+        window.scrollTo(0, 0);
+      }
+      return;
+    }
+
     const myToken = ++navigationToken;
+    const currentShell = getLayoutShellType(document);
     if (currentAbortController) {
       currentAbortController.abort();
     }
+    clearTimeout(progressDelayTimer);
     clearTimeout(loadingDelayTimer);
     clearTimeout(enterAnimTimer);
     currentAbortController = new AbortController();
 
-    ProgressBar.start();
+    // Update active navbar indicator optimistically for instant visual feedback
+    DENTARA.updateActiveNavLink(targetUrl.href);
 
-    // Only apply subtle dimming if response takes noticeable time (>100ms)
-    // so fast transitions have zero white flash or blank screen.
-    loadingDelayTimer = setTimeout(() => {
-      if (myToken === navigationToken) {
-        contentArea.classList.add('spa-is-loading');
-      }
-    }, 100);
+    // Check short-TTL prefetch cache or join an already in-flight prefetch
+    const cached = getCachedPage(targetUrl.href);
+    const inFlight = !cached ? inFlightPrefetches.get(targetUrl.href) : null;
+
+    if (!cached) {
+      // Only show top loading bar if fetch actually takes >150ms (eliminates flicker/loading feel on fast loads)
+      progressDelayTimer = setTimeout(() => {
+        if (myToken === navigationToken) {
+          ProgressBar.start();
+        }
+      }, 150);
+
+      // Only apply subtle content dimming if response takes >300ms
+      loadingDelayTimer = setTimeout(() => {
+        if (myToken === navigationToken) {
+          contentArea.classList.add('spa-is-loading');
+        }
+      }, 300);
+    }
 
     try {
-      const response = await fetch(targetUrl.href, {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        signal: currentAbortController.signal
-      });
-
-      if (myToken !== navigationToken) return;
-
-      if (!response.ok) {
-        throw new Error('HTTP ' + response.status);
+      let payload = cached;
+      if (!payload && inFlight) {
+        payload = await inFlight;
+      }
+      if (!payload) {
+        payload = await fetchPagePayload(targetUrl.href, currentShell, currentAbortController.signal);
+        const policy = getPrefetchPolicy(targetUrl, currentShell);
+        if (policy && policy.ttl > 0) {
+          setPrefetchCache(targetUrl.href, payload, policy.ttl);
+        }
       }
 
-      ProgressBar.advance();
-      const htmlText = await response.text();
       if (myToken !== navigationToken) return;
+
+      ProgressBar.advance();
+      const { htmlText, finalUrl } = payload;
 
       const parser = new DOMParser();
       const doc = parser.parseFromString(htmlText, 'text/html');
 
+      const partialRoot = doc.querySelector('[data-dentara-spa="1"]');
       const newContent = doc.getElementById('content-area');
-      const currentShell = getLayoutShellType(document);
-      const nextShell = getLayoutShellType(doc);
+      const nextShell = partialRoot
+        ? (partialRoot.getAttribute('data-shell') || 'unknown')
+        : getLayoutShellType(doc);
+
       if (!newContent || currentShell !== nextShell) {
-        window.location.href = response.url || targetUrl.href;
+        window.location.href = finalUrl;
         return;
       }
 
-      const finalUrl = response.url || targetUrl.href;
+      const nextTitle = partialRoot
+        ? (partialRoot.getAttribute('data-title') || '')
+        : (doc.title || '');
+      const nextActiveKey = partialRoot
+        ? (partialRoot.getAttribute('data-active') || '')
+        : '';
+
+      // Cek flash toast dari SPA partial jika ada
+      let partialFlash = null;
+      if (partialRoot) {
+        const flashEl = partialRoot.querySelector('script[data-dentara-flash="1"]');
+        if (flashEl && flashEl.textContent) {
+          try {
+            partialFlash = JSON.parse(flashEl.textContent);
+          } catch (_) {}
+        }
+      }
 
       // Clean up timers, listeners, or media streams registered by the outgoing page
       DENTARA._runCleanups();
 
+      clearTimeout(progressDelayTimer);
       clearTimeout(loadingDelayTimer);
       try {
         contentArea.classList.remove('spa-is-loading', 'fade-in', 'spa-enter');
         contentArea.style.opacity = '1';
 
-        if (doc.title) {
-          document.title = doc.title;
+        if (nextTitle) {
+          document.title = nextTitle;
         }
 
-        const currentTopbarTitle = document.querySelector('.staff-topbar h2');
-        const newTopbarTitle = doc.querySelector('.staff-topbar h2');
-        if (currentTopbarTitle && newTopbarTitle) {
-          currentTopbarTitle.innerHTML = newTopbarTitle.innerHTML;
+        if (!partialRoot) {
+          const currentTopbarTitle = document.querySelector('.staff-topbar h2');
+          const newTopbarTitle = doc.querySelector('.staff-topbar h2');
+          if (currentTopbarTitle && newTopbarTitle) {
+            currentTopbarTitle.innerHTML = newTopbarTitle.innerHTML;
+          }
         }
 
-        syncNavigationState(doc, finalUrl);
+        syncNavigationState(doc, finalUrl, nextActiveKey);
 
         // Swap DOM cleanly at top of viewport without smooth-scroll lag
         try {
@@ -422,12 +608,12 @@ window.DENTARA = window.DENTARA || {};
         contentArea.classList.add('spa-enter');
         enterAnimTimer = setTimeout(() => {
           contentArea.classList.remove('spa-enter');
-        }, 220);
+        }, 140);
 
         if (pushState) {
-          window.history.pushState({ url: finalUrl }, doc.title || document.title, finalUrl);
+          window.history.pushState({ url: finalUrl }, nextTitle || document.title, finalUrl);
         } else {
-          window.history.replaceState({ url: finalUrl }, doc.title || document.title, finalUrl);
+          window.history.replaceState({ url: finalUrl }, nextTitle || document.title, finalUrl);
         }
 
         // Prevent mouse-clicked sidebar/nav links from showing persistent focus ring
@@ -440,6 +626,10 @@ window.DENTARA = window.DENTARA || {};
         await executeScripts(newContent);
         if (myToken !== navigationToken) return;
 
+        if (partialFlash && partialFlash.type) {
+          DENTARA.toast(partialFlash.type, partialFlash.title, partialFlash.message);
+        }
+
         document.dispatchEvent(new CustomEvent('dentara:page-loaded', { detail: { url: finalUrl } }));
       } finally {
         contentArea.classList.remove('spa-is-loading');
@@ -447,6 +637,7 @@ window.DENTARA = window.DENTARA || {};
         ProgressBar.finish();
       }
     } catch (err) {
+      clearTimeout(progressDelayTimer);
       clearTimeout(loadingDelayTimer);
       contentArea.classList.remove('spa-is-loading');
       contentArea.style.opacity = '1';
@@ -461,11 +652,16 @@ window.DENTARA = window.DENTARA || {};
 
   DENTARA.updateActiveNavLink = function(url) {
     const links = document.querySelectorAll('.nav-link, .patient-nav-item, .bottom-nav-link, .nav-link-public');
-    const path = new URL(url, window.location.origin).pathname;
+    let path = new URL(url, window.location.origin).pathname;
+    if (path.endsWith('/')) path += 'index.php';
     links.forEach(link => {
       try {
-        const linkPath = new URL(link.href, window.location.origin).pathname;
+        let linkPath = new URL(link.href, window.location.origin).pathname;
+        if (linkPath.endsWith('/')) linkPath += 'index.php';
         link.classList.toggle('active', linkPath === path);
+        if (link.classList.contains('nav-link-public')) {
+          link.classList.remove('text-primary', 'font-bold');
+        }
       } catch (_) {}
     });
   };
@@ -483,6 +679,48 @@ window.DENTARA = window.DENTARA || {};
     if (window.history && window.history.replaceState) {
       window.history.replaceState({ url: window.location.href }, document.title, window.location.href);
     }
+
+    // Prefetch public navigation links on hover intent & pointerdown for instant switching
+    function getPrefetchableLink(target) {
+      const link = target && target.closest ? target.closest('a') : null;
+      if (!link) return null;
+      const href = link.getAttribute('href');
+      if (!href || href.startsWith('#') || href.startsWith('javascript:') ||
+          href.startsWith('tel:') || href.startsWith('mailto:') ||
+          link.getAttribute('target') === '_blank' ||
+          link.hasAttribute('download') ||
+          link.classList.contains('no-spa')) {
+        return null;
+      }
+      return link;
+    }
+
+    document.body.addEventListener('pointerover', function(e) {
+      const link = getPrefetchableLink(e.target);
+      if (!link) return;
+      clearTimeout(hoverPrefetchTimer);
+      hoverPrefetchTimer = setTimeout(() => {
+        prefetchUrl(link.href, 'hover');
+      }, 65);
+    }, { passive: true });
+
+    document.body.addEventListener('pointerout', function(e) {
+      if (e.target && e.target.closest && e.target.closest('a')) {
+        clearTimeout(hoverPrefetchTimer);
+      }
+    }, { passive: true });
+
+    document.body.addEventListener('pointerdown', function(e) {
+      if (e.button !== 0) return;
+      const link = getPrefetchableLink(e.target);
+      if (!link) return;
+      clearTimeout(hoverPrefetchTimer);
+      prefetchUrl(link.href, 'press');
+    }, { passive: true });
+
+    document.body.addEventListener('submit', function() {
+      clearPrefetchCache();
+    });
 
     // Intercept clicks on internal links
     document.body.addEventListener('click', function(e) {

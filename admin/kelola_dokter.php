@@ -23,7 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $kode_dokter = strtoupper(trim((string)preg_replace('/[^A-Za-z0-9]/', '', $_POST['kode_dokter'] ?? '')));
     $kode_ruangan_default = strtoupper(trim((string)preg_replace('/[^A-Za-z0-9]/', '', $_POST['kode_ruangan_default'] ?? 'R1'))) ?: 'R1';
     $ruangan_default = trim($_POST['ruangan_default'] ?? 'Ruang 1') ?: 'Ruang 1';
-    $spesialisasi = $_POST['spesialisasi'] ?? 'Umum';
+    $spesialisasi = $_POST['spesialisasi'] ?? 'Dokter Gigi';
     $no_str = trim($_POST['no_str'] ?? '');
     $persen_fee = (float)($_POST['persen_fee'] ?? 25.00);
     $bio = trim($_POST['bio'] ?? '');
@@ -41,7 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt_curr->execute([$id_dokter]);
                 $curr_nama = (string)($stmt_curr->fetchColumn() ?: 'Dokter');
                 $saran = suggest_kode_dokter($pdo, $curr_nama, $id_dokter);
-                throw new Exception("Kode dokter '$kode_dokter' sudah digunakan oleh Dr. $dup_nama. Silakan gunakan kode unik lain (saran: '$saran').");
+                throw new Exception("Kode dokter '$kode_dokter' sudah digunakan oleh " . format_nama_dokter($dup_nama) . ". Silakan gunakan kode unik lain (saran: '$saran').");
             }
 
             $stmt = $pdo->prepare("
@@ -82,7 +82,7 @@ render_staff_layout('Kelola Dokter Gigi', function() {
 
     <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
         <div>
-            <h1 style="font-family:var(--font-heading); margin:0;">Daftar Dokter Spesialis & Pembagian Fee</h1>
+            <h1 style="font-family:var(--font-heading); margin:0;">Daftar Dokter Gigi & Pembagian Fee</h1>
             <p class="text-muted" style="margin:0;">Kelola kompetensi STR, bio publik, dan persentase bagi hasil (fee sharing) tindakan.</p>
         </div>
         <div>
@@ -106,9 +106,9 @@ render_staff_layout('Kelola Dokter Gigi', function() {
                         </div>
                         <div style="flex:1;">
                             <h3 style="font-family:var(--font-heading); font-size:var(--text-lg); margin:0;">
-                                Dr. <?= e($d['nama_lengkap']) ?>
+                                <?= e(format_nama_dokter($d['nama_lengkap'])) ?>
                             </h3>
-                            <span class="badge badge-mint"><?= e($d['spesialisasi']) ?></span>
+                            <span class="badge badge-mint"><?= e(format_spesialisasi_dokter($d['spesialisasi'])) ?></span>
                             <span class="badge badge-primary" style="margin-left:4px;" title="Prefix Kode Antrean Default">Kode: <?= e(($d['kode_ruangan_default'] ?: 'R1') . ($d['kode_dokter'] ?: '?')) ?></span>
                         </div>
                     </div>
@@ -181,14 +181,14 @@ render_staff_layout('Kelola Dokter Gigi', function() {
 
                 <div class="row g-3 mb-3">
                     <div class="col-6">
-                        <label class="form-label font-bold">Spesialisasi</label>
+                        <label class="form-label font-bold">Bidang Praktik / Spesialisasi</label>
                         <select name="spesialisasi" id="dokter-spesialisasi" class="form-select">
-                            <option value="Umum">Umum</option>
-                            <option value="Konservasi">Konservasi Gigi (Sp.KG)</option>
-                            <option value="Ortodonti">Ortodonti / Behel (Sp.Ort)</option>
-                            <option value="Bedah Mulut">Bedah Mulut (Sp.BM)</option>
-                            <option value="Pedodonti">Gigi Anak (Sp.KGA)</option>
-                            <option value="Periodonti">Periodonsia (Sp.Perio)</option>
+                            <option value="Dokter Gigi">Dokter Gigi</option>
+                            <option value="Konservasi">Spesialis Konservasi Gigi (Sp.KG)</option>
+                            <option value="Ortodonti">Spesialis Ortodonti / Behel (Sp.Ort)</option>
+                            <option value="Bedah Mulut">Spesialis Bedah Mulut (Sp.BM)</option>
+                            <option value="Pedodonti">Spesialis Gigi Anak / Pedodonti (Sp.KGA)</option>
+                            <option value="Periodonti">Spesialis Periodonsia (Sp.Perio)</option>
                         </select>
                     </div>
                     <div class="col-6">
@@ -244,10 +244,11 @@ render_staff_layout('Kelola Dokter Gigi', function() {
     document.getElementById('dokter-kode-ruang').addEventListener('input', updatePreviewKodeDokter);
 
     function bukaModalEditDokter(d) {
-        document.getElementById('modal-dokter-title').innerText = 'Edit Dokter: Dr. ' + d.nama_lengkap;
+        var namaTampil = /^(drg?\.?|prof\.?)\s+/i.test(d.nama_lengkap || '') ? d.nama_lengkap : ('drg. ' + (d.nama_lengkap || ''));
+        document.getElementById('modal-dokter-title').innerText = 'Edit Dokter: ' + namaTampil;
         document.getElementById('dokter-id').value = d.id_dokter;
-        document.getElementById('dokter-nama').value = 'Dr. ' + d.nama_lengkap;
-        document.getElementById('dokter-spesialisasi').value = d.spesialisasi;
+        document.getElementById('dokter-nama').value = namaTampil;
+        document.getElementById('dokter-spesialisasi').value = (d.spesialisasi === 'Umum' ? 'Dokter Gigi' : d.spesialisasi);
         document.getElementById('dokter-fee').value = d.persen_fee;
         document.getElementById('dokter-str').value = d.no_str || '';
         document.getElementById('dokter-kode').value = d.kode_dokter || '';

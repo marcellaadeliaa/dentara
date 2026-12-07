@@ -71,9 +71,9 @@ render_public_layout('Reservasi Berhasil - ' . $kode, function() use ($booking, 
                 </div>
 
                 <div>
-                    <span class="text-muted" style="display:block; font-size:12px;">Dokter Spesialis</span>
+                    <span class="text-muted" style="display:block; font-size:12px;">Dokter Pemeriksa</span>
                     <strong><?= e($booking['nama_dokter']) ?></strong>
-                    <span style="display:block; font-size:12px; color:var(--accent);">Spesialis <?= e($booking['spesialisasi']) ?></span>
+                    <span style="display:block; font-size:12px; color:var(--accent);"><?= e(format_spesialisasi_dokter($booking['spesialisasi'])) ?></span>
                 </div>
 
                 <div>

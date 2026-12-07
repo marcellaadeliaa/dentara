@@ -3,7 +3,7 @@
  * File: sw.js
  */
 
-const CACHE_NAME = 'dentara-static-v2';
+const CACHE_NAME = 'dentara-static-v3';
 const STATIC_ASSETS = [
   'assets/css/design_tokens.css',
   'assets/css/components.css',
@@ -44,13 +44,19 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Hanya proses GET requests
+  // Hanya proses GET requests same-origin
   if (event.request.method !== 'GET') return;
 
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Jangan cache endpoint API dinamis atau transaksi
-  if (url.pathname.includes('/api/') || url.pathname.includes('/process/')) {
+  // Lewati langsung API, form process, dan request SPA AJAX agar tidak ada overhead proxy Service Worker
+  if (
+    url.pathname.includes('/api/') ||
+    url.pathname.includes('/process/') ||
+    event.request.headers.get('X-Requested-With') === 'XMLHttpRequest' ||
+    event.request.headers.get('X-Dentara-SPA') === '1'
+  ) {
     return;
   }
 
@@ -58,31 +64,30 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('/offline.html') ||
     url.pathname.endsWith('/manifest.json');
 
-  event.respondWith(
-    fetch(event.request)
-      .then((networkResponse) => {
-        // Hanya cache file aset statis, jangan cache halaman HTML/PHP dinamis
-        if (isStaticAsset && networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return networkResponse;
-      })
-      .catch(() => {
-        // Fallback ke cache jika offline
-        return caches.match(event.request).then((cachedResponse) => {
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          // Jika request halaman HTML, berikan offline.html
-          const accept = event.request.headers.get('accept') || '';
-          if (event.request.mode === 'navigate' || accept.includes('text/html')) {
-            return caches.match('offline.html');
-          }
+  // Aset statis: Stale-While-Revalidate (instan dari cache, diperbarui di background)
+  if (isStaticAsset) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) => {
+        return cache.match(event.request).then((cachedResponse) => {
+          const networkFetch = fetch(event.request).then((networkResponse) => {
+            if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+              cache.put(event.request, networkResponse.clone());
+            }
+            return networkResponse;
+          }).catch(() => cachedResponse);
+
+          return cachedResponse || networkFetch;
         });
       })
-  );
+    );
+    return;
+  }
+
+  // Hanya cegat navigasi dokumen penuh untuk fallback offline.html
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match('offline.html'))
+    );
+  }
 });
 

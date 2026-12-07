@@ -125,9 +125,9 @@ render_patient_layout('Dashboard Pasien', function() {
                 <?php $ruang_tiket = resolve_info_ruang_dokter($pdo, (int)$antrean_aktif['id_dokter'], $antrean_aktif['tanggal'], $antrean_aktif['jam']); ?>
                 <div class="grid grid-cols-2 gap-3" style="font-size:13px; border-top:1px solid var(--border-color); padding-top:12px;">
                     <div>
-                        <span class="text-muted" style="display:block; font-size:11px;">Dokter Spesialis</span>
+                        <span class="text-muted" style="display:block; font-size:11px;">Dokter Pemeriksa</span>
                         <strong><?= e($antrean_aktif['nama_dokter']) ?></strong>
-                        <span style="display:block; font-size:11px; color:var(--accent);">Spesialis <?= e($antrean_aktif['spesialisasi']) ?></span>
+                        <span style="display:block; font-size:11px; color:var(--accent);"><?= e(format_spesialisasi_dokter($antrean_aktif['spesialisasi'])) ?></span>
                         <span style="display:block; font-size:11px; color:var(--primary); font-weight:700; margin-top:2px;"><i class="bx bx-door-open"></i> <?= e($antrean_aktif['nama_ruangan'] ?: $ruang_tiket['nama_ruangan']) ?></span>
                     </div>
                     <div>
@@ -194,7 +194,7 @@ render_patient_layout('Dashboard Pasien', function() {
                             </div>
                             <div style="font-size:14.5px; font-weight:700; color:var(--text-main);"><?= e($tp['rencana']) ?></div>
                             <div style="font-size:12.5px; color:var(--text-muted); margin-top:2px;">
-                                Bersama <?= e($tp['nama_dokter']) ?> (Spesialis <?= e($tp['spesialisasi']) ?>)
+                                Bersama <?= e($tp['nama_dokter']) ?> (<?= e(format_spesialisasi_dokter($tp['spesialisasi'])) ?>)
                             </div>
                         </div>
 
@@ -264,7 +264,7 @@ render_patient_layout('Dashboard Pasien', function() {
         <div class="card p-5 card-hover text-center" style="background:var(--grad-hero); border-color:rgba(43,181,160,0.3); display:flex; flex-direction:column; justify-content:center;">
             <i class="bx bx-calendar-plus text-primary mb-2" style="font-size:42px;"></i>
             <h3 style="font-size:18px; margin-bottom:6px;">Ingin Jadwalkan Periksa?</h3>
-            <p class="text-muted" style="font-size:13px; margin-bottom:16px;">Pilih tanggal dan dokter spesialis favorit Anda dengan cepat.</p>
+            <p class="text-muted" style="font-size:13px; margin-bottom:16px;">Pilih tanggal dan dokter gigi favorit Anda dengan cepat.</p>
             <a href="<?= base_url('booking.php') ?>" class="btn btn-primary btn-sm">
                 Booking Janji Baru
             </a>

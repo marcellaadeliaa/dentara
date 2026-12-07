@@ -97,7 +97,7 @@ Semua akun staf di bawah ini menggunakan kata sandi bawaan yang sama:
 |---|---|---|---|
 | **Admin** | `admin` | drg. Hendra Pratama, Sp.Ort | Akses penuh seluruh sistem, tarif, laporan, dan RBAC |
 | **Dokter** | `drg_budi` | drg. Budi Santoso, Sp.KG | Spesialis Konservasi Gigi — EMR, e-resep, fee sharing pribadi |
-| **Dokter** | `drg_siti` | drg. Siti Aminah | Dokter Gigi Umum — EMR, e-resep, fee sharing pribadi |
+| **Dokter** | `drg_siti` | drg. Siti Aminah | Dokter Gigi — EMR, e-resep, fee sharing pribadi |
 | **Dokter** | `drg_anita` | drg. Anita Wijaya, Sp.KGA | Spesialis Pedodonti (Gigi Anak) — EMR, e-resep, fee sharing pribadi |
 | **Resepsionis** | `resepsionis` | Maya Putri, A.Md | Konfirmasi booking, scan QR check-in, pendaftaran walk-in |
 | **Apoteker** | `apoteker` | apt. Rian Firmansyah, S.Farm | Peracikan obat e-resep, manajemen stok & stock opname |

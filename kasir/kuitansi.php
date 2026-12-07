@@ -200,7 +200,7 @@ $wa_url = "https://wa.me/" . preg_replace('/^0/', '62', preg_replace('/[^0-9]/',
                 <td style="width:18%; color:#666;">No. Rekam Medis</td>
                 <td style="width:32%; font-weight:700;">: <?= e($data['no_rm'] ?: '-') ?></td>
                 <td style="width:18%; color:#666;">Dokter Pemeriksa</td>
-                <td style="width:32%; font-weight:700;">: Dr. <?= e($data['nama_dokter'] ?: 'Dokter Gigi') ?></td>
+                <td style="width:32%; font-weight:700;">: <?= e(format_nama_dokter($data['nama_dokter'])) ?></td>
             </tr>
             <tr>
                 <td style="color:#666;">Nama Pasien</td>

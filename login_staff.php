@@ -125,7 +125,7 @@ try {
                                     default       => 'badge-secondary'
                                 };
                                 $label = $sa['role'] === 'dokter'
-                                    ? $sa['username'] . ' (' . ($sa['spesialisasi'] ?: 'Dokter') . ')'
+                                    ? $sa['username'] . ' (' . format_spesialisasi_dokter($sa['spesialisasi'], false) . ')'
                                     : $sa['username'];
                             ?>
                                 <span class="badge <?= $badge_cls ?>" onclick="fillStaff('<?= e($sa['username']) ?>')" style="cursor:pointer;" title="Klik untuk isi login <?= e($sa['nama_lengkap']) ?>">
@@ -135,7 +135,7 @@ try {
                         <?php else: ?>
                             <span class="badge badge-purple" onclick="fillStaff('admin')" style="cursor:pointer;">admin</span>
                             <span class="badge badge-mint" onclick="fillStaff('drg_budi')" style="cursor:pointer;">drg_budi (Konservasi)</span>
-                            <span class="badge badge-mint" onclick="fillStaff('drg_siti')" style="cursor:pointer;">drg_siti (Umum)</span>
+                            <span class="badge badge-mint" onclick="fillStaff('drg_siti')" style="cursor:pointer;">drg_siti (Dokter Gigi)</span>
                             <span class="badge badge-mint" onclick="fillStaff('drg_anita')" style="cursor:pointer;">drg_anita (Pedodonti)</span>
                             <span class="badge badge-info" onclick="fillStaff('resepsionis')" style="cursor:pointer;">resepsionis</span>
                             <span class="badge badge-warning" onclick="fillStaff('apoteker')" style="cursor:pointer;">apoteker</span>

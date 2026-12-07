@@ -140,8 +140,9 @@ try {
         'kode_booking'   => $res['kode_booking'],
         'nama_pasien'    => $res['nama_pasien'],
         'no_rm'          => $res['no_rm'],
-        'nama_dokter'    => $res['nama_dokter'],
-        'spesialisasi'   => $res['spesialisasi'],
+        'nama_dokter'        => $res['nama_dokter'],
+        'spesialisasi'       => $res['spesialisasi'],
+        'spesialisasi_label' => format_spesialisasi_dokter($res['spesialisasi']),
         'alergi_obat'    => $res['alergi_obat'],
         'kondisi_medis'  => $res['kondisi_medis']
     ]);

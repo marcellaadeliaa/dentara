@@ -37,12 +37,40 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
     $stmt->execute($params);
     $dokter_list = $stmt->fetchAll();
 
-    $spesialisasi_options = ['Semua', 'Umum', 'Konservasi', 'Ortodonti', 'Bedah Mulut', 'Pedodonti', 'Periodonti'];
+    // Bulk load cuti aktif & jadwal praktik seluruh dokter sekaligus (hindari N+1 query)
+    $cuti_by_dokter = [];
+    $jadwal_by_dokter = [];
+    if (!empty($dokter_list)) {
+        $doc_ids = array_map(fn($d) => (int)$d['id_dokter'], $dokter_list);
+        $placeholders = implode(',', array_fill(0, count($doc_ids), '?'));
+        $today = date('Y-m-d');
+
+        $stmt_cuti = $pdo->prepare("
+            SELECT * FROM cuti_dokter
+            WHERE id_dokter IN ({$placeholders}) AND status = 'aktif' AND ? BETWEEN tanggal_mulai AND tanggal_selesai
+        ");
+        $stmt_cuti->execute([...$doc_ids, $today]);
+        foreach ($stmt_cuti->fetchAll() as $c) {
+            $cuti_by_dokter[(int)$c['id_dokter']] = $c;
+        }
+
+        $stmt_j = $pdo->prepare("
+            SELECT * FROM jadwal_praktik_dokter
+            WHERE id_dokter IN ({$placeholders}) AND status = 'aktif'
+            ORDER BY FIELD(hari, 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'), jam_mulai ASC
+        ");
+        $stmt_j->execute($doc_ids);
+        foreach ($stmt_j->fetchAll() as $j) {
+            $jadwal_by_dokter[(int)$j['id_dokter']][] = $j;
+        }
+    }
+
+    $spesialisasi_options = ['Semua', 'Dokter Gigi', 'Konservasi', 'Ortodonti', 'Bedah Mulut', 'Pedodonti', 'Periodonti'];
 ?>
 <div class="container" style="padding-top:110px; padding-bottom:60px;">
     <div class="text-center mb-6">
         <span class="badge badge-mint mb-2">DOKTER GIGI TERPERCAYA</span>
-        <h1 style="font-size:clamp(26px, 4vw, 40px); margin-bottom:8px;">Tim Dokter Spesialis & Jadwal Praktik</h1>
+        <h1 style="font-size:clamp(26px, 4vw, 40px); margin-bottom:8px;">Tim Dokter Gigi & Jadwal Praktik</h1>
         <p class="text-muted" style="max-width:600px; margin:0 auto;">
             Temukan dokter gigi yang tepat sesuai kebutuhan perawatan Anda dan cek kepastian jadwal praktiknya secara langsung.
         </p>
@@ -78,23 +106,9 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
     <!-- Doctors Cards with Live Schedules -->
     <div class="grid grid-cols-1 gap-6">
         <?php foreach ($dokter_list as $doc): 
-            // Cek status cuti dokter hari ini atau mendatang
-            $today = date('Y-m-d');
-            $stmt_cuti = $pdo->prepare("
-                SELECT * FROM cuti_dokter 
-                WHERE id_dokter = ? AND status = 'aktif' AND ? BETWEEN tanggal_mulai AND tanggal_selesai
-            ");
-            $stmt_cuti->execute([(int)$doc['id_dokter'], $today]);
-            $cuti_aktif = $stmt_cuti->fetch();
-
-            // Ambil jadwal praktik dokter
-            $stmt_j = $pdo->prepare("
-                SELECT * FROM jadwal_praktik_dokter 
-                WHERE id_dokter = ? AND status = 'aktif' 
-                ORDER BY FIELD(hari, 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu')
-            ");
-            $stmt_j->execute([(int)$doc['id_dokter']]);
-            $jadwal = $stmt_j->fetchAll();
+            $doc_id = (int)$doc['id_dokter'];
+            $cuti_aktif = $cuti_by_dokter[$doc_id] ?? null;
+            $jadwal = $jadwal_by_dokter[$doc_id] ?? [];
         ?>
         <div class="card p-6 card-hover">
             <div class="d-flex flex-column flex-md-row gap-6 align-items-start">
@@ -107,7 +121,7 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
                 <div class="flex-1">
                     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
                         <h2 style="font-size:22px; margin:0;"><?= e($doc['nama_lengkap']) ?></h2>
-                        <span class="badge badge-purple" style="font-size:13px;">Spesialis <?= e($doc['spesialisasi']) ?></span>
+                        <span class="badge badge-purple" style="font-size:13px;"><?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?></span>
                     </div>
                     <div class="text-muted mb-3 d-flex flex-wrap gap-3" style="font-size:13px;">
                         <span><i class="bx bx-certification text-primary"></i> No. STR: <?= e($doc['no_str']) ?></span>

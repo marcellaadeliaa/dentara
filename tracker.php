@@ -11,13 +11,21 @@ require_once __DIR__ . '/includes/layout_public.php';
 render_public_layout('Live Queue Tracker - Pantau Antrean Realtime', function() {
     global $pdo;
 
-    $stmt_doc = $pdo->query("
-        SELECT d.id_dokter, d.spesialisasi, u.nama_lengkap 
+    $hari_map = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+    $hari_ini = $hari_map[(int)date('w')] ?? 'Senin';
+
+    $stmt_doc = $pdo->prepare("
+        SELECT d.id_dokter, d.spesialisasi, d.kode_dokter, d.kode_ruangan_default, d.ruangan_default, u.nama_lengkap,
+               j.kode_ruangan AS jadwal_kode_ruangan, j.nama_ruangan AS jadwal_nama_ruangan
         FROM dokter d 
         JOIN pengguna u ON d.id_pengguna = u.id_pengguna 
+        LEFT JOIN jadwal_praktik_dokter j
+            ON j.id_dokter = d.id_dokter AND j.hari = ? AND j.status = 'aktif'
         WHERE u.status = 'aktif'
+        GROUP BY d.id_dokter
         ORDER BY d.id_dokter ASC
     ");
+    $stmt_doc->execute([$hari_ini]);
     $dokters = $stmt_doc->fetchAll();
 
     $initial_kode = trim($_GET['kode'] ?? '');
@@ -36,10 +44,13 @@ render_public_layout('Live Queue Tracker - Pantau Antrean Realtime', function() 
                 <label class="form-label font-bold">Pilih Ruangan / Dokter Praktik:</label>
                 <select id="tracker-dokter" class="form-control" onchange="fetchTrackerData()">
                     <?php foreach ($dokters as $doc):
-                        $ruang_trk = resolve_info_ruang_dokter($pdo, (int)$doc['id_dokter'], date('Y-m-d'));
+                        $kr = strtoupper(trim((string)($doc['jadwal_kode_ruangan'] ?: ($doc['kode_ruangan_default'] ?: 'R1'))));
+                        $nr = trim((string)($doc['jadwal_nama_ruangan'] ?: ($doc['ruangan_default'] ?: 'Ruang 1')));
+                        $kd = strtoupper(trim((string)($doc['kode_dokter'] ?: 'D')));
+                        $prefix_trk = $kr . $kd;
                     ?>
                         <option value="<?= $doc['id_dokter'] ?>">
-                            <?= e($doc['nama_lengkap']) ?> (<?= e($doc['spesialisasi']) ?>) &mdash; <?= e($ruang_trk['nama_ruangan']) ?> [<?= e($ruang_trk['prefix']) ?>]
+                            <?= e($doc['nama_lengkap']) ?> (<?= e(format_spesialisasi_dokter($doc['spesialisasi'])) ?>) &mdash; <?= e($nr) ?> [<?= e($prefix_trk) ?>]
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -123,7 +134,8 @@ async function fetchTrackerData() {
         if (data.current_call) {
             numEl.textContent = data.current_call.kode_antrian_display || ('A-' + String(data.current_call.nomor_antrian).padStart(3, '0'));
             patEl.textContent = data.current_call.nama_pasien_masked || 'Pasien';
-            docEl.textContent = `${data.current_call.nama_dokter} (${data.current_call.spesialisasi}) • ${data.current_call.nama_ruangan || (data.room_info ? data.room_info.nama_ruangan : 'Ruang Praktik')}`;
+            const spLabel = data.current_call.spesialisasi_label || data.current_call.spesialisasi;
+            docEl.textContent = `${data.current_call.nama_dokter} (${spLabel}) • ${data.current_call.nama_ruangan || (data.room_info ? data.room_info.nama_ruangan : 'Ruang Praktik')}`;
             numEl.style.color = 'var(--primary)';
         } else {
             numEl.textContent = '--';

@@ -858,6 +858,41 @@ function suggest_kode_dokter(PDO $pdo, string $nama_lengkap, int $exclude_id_dok
     return 'D' . time();
 }
 
+/**
+ * Format label bidang praktik / spesialisasi dokter gigi sesuai standar Indonesia (PDGI/KKI).
+ * Dokter gigi umum/non-spesialis ditampilkan sebagai "Dokter Gigi" (bukan "Spesialis Umum").
+ */
+function format_spesialisasi_dokter(?string $spesialisasi, bool $withPrefix = true): string {
+    $sp = trim((string)$spesialisasi);
+    if (
+        $sp === '' ||
+        strcasecmp($sp, 'Umum') === 0 ||
+        strcasecmp($sp, 'Dokter Gigi') === 0 ||
+        strcasecmp($sp, 'Dokter Gigi Umum') === 0 ||
+        strcasecmp($sp, 'Spesialis Umum') === 0
+    ) {
+        return 'Dokter Gigi';
+    }
+    if (!$withPrefix) {
+        return $sp;
+    }
+    if (stripos($sp, 'Spesialis ') === 0) {
+        return $sp;
+    }
+    return 'Spesialis ' . $sp;
+}
 
-
+/**
+ * Format nama dokter gigi agar tidak terjadi duplikasi gelar seperti "Dr. drg. ...".
+ */
+function format_nama_dokter(?string $nama): string {
+    $clean = trim((string)$nama);
+    if ($clean === '') {
+        return 'Dokter Gigi';
+    }
+    if (preg_match('/^(?:drg?\.?|prof\.?)\s+/i', $clean)) {
+        return $clean;
+    }
+    return 'drg. ' . $clean;
+}
 

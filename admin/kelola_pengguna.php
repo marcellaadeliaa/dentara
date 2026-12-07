@@ -52,7 +52,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Jika role adalah dokter, otomatis buat record di tabel dokter jika belum ada
             if ($role === 'dokter') {
-                $spesialisasi_dok = trim($_POST['spesialisasi'] ?? 'Umum') ?: 'Umum';
+                $spesialisasi_dok = trim($_POST['spesialisasi'] ?? 'Dokter Gigi') ?: 'Dokter Gigi';
                 $no_str_dok       = trim($_POST['no_str'] ?? '-') ?: '-';
                 $persen_fee_dok   = (float)($_POST['persen_fee'] ?? 40.00);
                 $kode_dok_auto    = suggest_kode_dokter($pdo, $nama_lengkap);
@@ -77,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt_chk_d = $pdo->prepare("SELECT id_dokter FROM dokter WHERE id_pengguna = ? LIMIT 1");
                 $stmt_chk_d->execute([$id_pengguna]);
                 if (!$stmt_chk_d->fetchColumn()) {
-                    $spesialisasi_dok = trim($_POST['spesialisasi'] ?? 'Umum') ?: 'Umum';
+                    $spesialisasi_dok = trim($_POST['spesialisasi'] ?? 'Dokter Gigi') ?: 'Dokter Gigi';
                     $no_str_dok       = trim($_POST['no_str'] ?? '-') ?: '-';
                     $persen_fee_dok   = (float)($_POST['persen_fee'] ?? 40.00);
                     $kode_dok_auto    = suggest_kode_dokter($pdo, $nama_lengkap);
@@ -322,14 +322,14 @@ render_staff_layout('Manajemen Pengguna & Staff', function() {
                     </div>
                     <div class="row g-2">
                         <div class="col-5">
-                            <label class="form-label" style="font-size:12px;">Spesialisasi</label>
+                            <label class="form-label" style="font-size:12px;">Bidang / Spesialisasi</label>
                             <select name="spesialisasi" id="staff-dok-spesialisasi" class="form-select form-select-sm">
-                                <option value="Umum">Umum</option>
-                                <option value="Konservasi">Konservasi</option>
-                                <option value="Ortodonti">Ortodonti</option>
-                                <option value="Bedah Mulut">Bedah Mulut</option>
-                                <option value="Pedodonti">Pedodonti</option>
-                                <option value="Periodonti">Periodonti</option>
+                                <option value="Dokter Gigi">Dokter Gigi</option>
+                                <option value="Konservasi">Konservasi (Sp.KG)</option>
+                                <option value="Ortodonti">Ortodonti (Sp.Ort)</option>
+                                <option value="Bedah Mulut">Bedah Mulut (Sp.BM)</option>
+                                <option value="Pedodonti">Pedodonti (Sp.KGA)</option>
+                                <option value="Periodonti">Periodonti (Sp.Perio)</option>
                             </select>
                         </div>
                         <div class="col-4">
