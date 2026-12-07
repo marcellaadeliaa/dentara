@@ -83,64 +83,77 @@ render_staff_layout('Arsip Riwayat Rekam Medis Pasien', function() use ($id_dokt
     </div>
 
     <!-- Tabel Arsip Rekam Medis -->
-    <div class="table-wrapper">
-        <table class="table-custom">
-            <thead>
-                <tr>
-                    <th>Tanggal Periksa</th>
-                    <th>No. RM & Pasien</th>
-                    <th>Diagnosa Asesmen</th>
-                    <th>Rencana Terapi</th>
-                    <th class="text-center">Cetak Rekam</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php if (empty($rekams)): ?>
-                <tr>
-                    <td colspan="5" class="text-center p-5 text-muted">
-                        Belum ada arsip riwayat rekam medis.
-                    </td>
-                </tr>
-                <?php else: ?>
-                    <?php foreach ($rekams as $r): ?>
+    <div class="card p-0" style="background:var(--surface); border:1px solid var(--border-color); border-radius:14px; box-shadow:0 2px 12px rgba(15,23,42,0.05); overflow:hidden;">
+        <div class="table-wrapper" style="border:none; box-shadow:none; margin:0;">
+            <table class="table-custom">
+                <thead>
                     <tr>
-                        <td>
-                            <strong><?= tanggal_indo($r['tanggal_periksa']) ?></strong>
-                            <div style="font-size:12px; color:var(--text-muted);"><?= waktu_indo($r['created_at']) ?></div>
-                        </td>
-                        <td>
-                            <strong style="color:var(--text-main); font-size:15px;"><?= e($r['nama_pasien']) ?></strong>
-                            <span class="badge badge-mint" style="display:block; width:fit-content; margin-top:2px;"><?= e($r['no_rm']) ?></span>
-                            <?php if ($r['alergi_obat']): ?>
-                                <span class="badge badge-danger" style="margin-top:2px;">Alergi: <?= e($r['alergi_obat']) ?></span>
-                            <?php endif; ?>
-                        </td>
-                        <td>
-                            <strong><?= e($r['asesmen']) ?></strong>
-                            <div style="font-size:12px; color:var(--text-muted); margin-top:2px; max-width:260px;">
-                                O: <?= substr(e($r['objektif']), 0, 60) ?>...
-                            </div>
-                        </td>
-                        <td style="max-width:240px; font-size:13px; color:var(--text-muted);">
-                            <?= e($r['plan'] ?: '-') ?>
-                            <?php if (!empty($r['rencana_kontrol']) || !empty($r['tanggal_kontrol_berikut'])): ?>
-                                <div style="margin-top:4px; font-size:11.5px; color:var(--primary);">
-                                    <i class="bx bx-calendar"></i>
-                                    Kontrol: <?= !empty($r['tanggal_kontrol_berikut']) ? tanggal_indo($r['tanggal_kontrol_berikut']) : 'Fleksibel' ?>
-                                    <?= !empty($r['rencana_kontrol']) ? ' — ' . e($r['rencana_kontrol']) : '' ?>
-                                </div>
-                            <?php endif; ?>
-                        </td>
-                        <td class="text-center">
-                            <a href="<?= base_url('dokter/cetak_rekam.php?id_rekam=' . $r['id_rekam']) ?>" target="_blank" class="btn btn-secondary btn-sm no-spa">
-                                <i class="bx bx-printer"></i> Cetak Lembar EMR
-                            </a>
+                        <th>Tanggal Periksa</th>
+                        <th>No. RM & Pasien</th>
+                        <th>Diagnosa Asesmen</th>
+                        <th>Rencana Terapi</th>
+                        <th class="text-center">Cetak Rekam</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php if (empty($rekams)): ?>
+                    <tr>
+                        <td colspan="5" class="text-center p-5 text-muted">
+                            Belum ada arsip riwayat rekam medis<?= $tanggal !== '' ? ' pada tanggal ' . tanggal_indo($tanggal, true) : '' ?>.
                         </td>
                     </tr>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-            </tbody>
-        </table>
+                    <?php else: ?>
+                        <?php foreach ($rekams as $r): ?>
+                        <tr>
+                            <td>
+                                <strong><?= tanggal_indo($r['tanggal_periksa']) ?></strong>
+                                <div style="font-size:12px; color:var(--text-muted);"><?= waktu_indo($r['created_at']) ?></div>
+                            </td>
+                            <td>
+                                <strong style="color:var(--text-main); font-size:15px;"><?= e($r['nama_pasien']) ?></strong>
+                                <span class="badge badge-mint" style="display:block; width:fit-content; margin-top:2px;"><?= e($r['no_rm']) ?></span>
+                                <?php if ($r['alergi_obat']): ?>
+                                    <span class="badge badge-danger" style="margin-top:2px;">Alergi: <?= e($r['alergi_obat']) ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <strong><?= e($r['asesmen']) ?></strong>
+                                <div style="font-size:12px; color:var(--text-muted); margin-top:2px; max-width:260px;">
+                                    O: <?= substr(e($r['objektif']), 0, 60) ?>...
+                                </div>
+                            </td>
+                            <td style="max-width:240px; font-size:13px; color:var(--text-muted);">
+                                <?= e($r['plan'] ?: '-') ?>
+                                <?php if (!empty($r['rencana_kontrol']) || !empty($r['tanggal_kontrol_berikut'])): ?>
+                                    <div style="margin-top:4px; font-size:11.5px; color:var(--primary);">
+                                        <i class="bx bx-calendar"></i>
+                                        Kontrol: <?= !empty($r['tanggal_kontrol_berikut']) ? tanggal_indo($r['tanggal_kontrol_berikut']) : 'Fleksibel' ?>
+                                        <?= !empty($r['rencana_kontrol']) ? ' — ' . e($r['rencana_kontrol']) : '' ?>
+                                    </div>
+                                <?php endif; ?>
+                            </td>
+                            <td class="text-center">
+                                <a href="<?= base_url('dokter/cetak_rekam.php?id_rekam=' . $r['id_rekam']) ?>" target="_blank" class="btn btn-secondary btn-sm no-spa">
+                                    <i class="bx bx-printer"></i> Cetak Lembar EMR
+                                </a>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 px-4 py-3" style="background:#F8FAFC; border-top:1px solid var(--border-color); font-size:13px; color:var(--text-muted);">
+            <span>
+                Menampilkan <strong><?= count($rekams) ?></strong> arsip rekam medis<?= $tanggal !== '' ? ' untuk tanggal <strong>' . tanggal_indo($tanggal, true) . '</strong>' : ' dari seluruh tanggal' ?>.
+            </span>
+            <?php if (!$show_all_dates): ?>
+                <a href="<?= base_url('dokter/riwayat_pasien.php?tanggal=all' . ($search ? '&q=' . urlencode($search) : '')) ?>" style="color:var(--primary); font-weight:700; text-decoration:none;">
+                    Lihat arsip semua tanggal &rarr;
+                </a>
+            <?php endif; ?>
+        </div>
     </div>
 </div>
 <?php
