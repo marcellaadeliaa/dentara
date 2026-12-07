@@ -139,13 +139,18 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
     @media print {
         @page {
             size: A4 portrait;
-            margin: 10mm 12mm 10mm 12mm;
+            margin: 12mm 12mm 12mm 12mm;
         }
-        body {
+        * {
+            box-sizing: border-box !important;
+        }
+        html, body {
             background: #FFFFFF !important;
             color: #0F172A !important;
             font-family: 'Nunito', Arial, sans-serif !important;
-            font-size: 9pt !important;
+            font-size: 8.5pt !important;
+            margin: 0 !important;
+            padding: 0 !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
         }
@@ -167,6 +172,7 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
         .print-document-sheet {
             display: block !important;
             width: 100% !important;
+            padding: 6mm 8mm !important;
             background: #FFFFFF !important;
             color: #0F172A !important;
         }
@@ -184,29 +190,32 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
         display: flex;
         align-items: center;
         justify-content: space-between;
-        border-bottom: 2.5px solid #1E293B;
+        gap: 16px;
+        border-bottom: 2.5px solid #0F172A;
         padding-bottom: 10px;
-        margin-bottom: 12px;
+        margin-bottom: 14px;
     }
     .print-kop-brand {
         display: flex;
         align-items: center;
         gap: 12px;
+        flex: 1;
+        min-width: 0;
     }
     .print-kop-info h1 {
-        font-size: 16pt;
+        font-size: 14.5pt;
         font-weight: 800;
         margin: 0;
         color: #0F172A;
         font-family: 'Fredoka', 'Nunito', sans-serif;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.3px;
     }
     .print-kop-info .tagline {
-        font-size: 8pt;
+        font-size: 7.5pt;
         font-weight: 700;
-        color: #2BB5A0;
-        letter-spacing: 0.8px;
-        margin-top: 1px;
+        color: #0D9488;
+        letter-spacing: 0.6px;
+        margin-top: 2px;
     }
     .print-kop-info p {
         font-size: 7.5pt;
@@ -215,38 +224,42 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
     }
     .print-kop-badge {
         text-align: right;
+        flex-shrink: 0;
+        white-space: nowrap;
     }
     .print-kop-badge .doc-title-badge {
-        font-size: 8pt;
-        font-weight: 700;
+        font-size: 7.5pt;
+        font-weight: 800;
         color: #0F172A;
         background: #F1F5F9;
         padding: 4px 10px;
-        border-radius: 6px;
+        border-radius: 5px;
         display: inline-block;
-        border: 1px solid #CBD5E1;
+        border: 1px solid #94A3B8;
+        letter-spacing: 0.4px;
     }
     .print-kop-badge .doc-meta {
         font-size: 7.5pt;
-        color: #64748B;
+        color: #475569;
         margin-top: 3px;
     }
 
     .print-report-title {
         text-align: center;
-        margin-bottom: 12px;
+        margin-bottom: 14px;
     }
     .print-report-title h2 {
-        font-size: 12.5pt;
+        font-size: 12pt;
         font-weight: 800;
         margin: 0;
         color: #0F172A;
         letter-spacing: 0.5px;
+        text-transform: uppercase;
     }
     .print-report-title .sub-periode {
         font-size: 8.5pt;
         color: #475569;
-        margin-top: 2px;
+        margin-top: 3px;
         font-weight: 600;
     }
 
@@ -254,26 +267,27 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
     .print-metrics-summary {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
-        gap: 8px;
+        gap: 10px;
         margin-bottom: 10px;
     }
     .print-metric-card {
         border: 1px solid #CBD5E1;
+        border-top: 3px solid #0D9488;
         border-radius: 6px;
-        padding: 6px 10px;
+        padding: 8px 10px;
         background: #F8FAFC;
     }
     .print-metric-card .metric-label {
-        font-size: 7pt;
-        font-weight: 700;
+        font-size: 6.8pt;
+        font-weight: 800;
         color: #64748B;
         text-transform: uppercase;
         letter-spacing: 0.3px;
     }
     .print-metric-card .metric-val {
-        font-size: 11pt;
+        font-size: 10.5pt;
         font-weight: 800;
-        margin-top: 1px;
+        margin-top: 3px;
         color: #0F172A;
     }
 
@@ -281,16 +295,21 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
     .print-breakdown-bar {
         display: flex;
         justify-content: space-between;
-        background: #F1F5F9;
+        align-items: center;
+        background: #F8FAFC;
         border: 1px solid #CBD5E1;
         border-radius: 6px;
-        padding: 6px 12px;
-        margin-bottom: 12px;
+        padding: 7px 12px;
+        margin-bottom: 14px;
         font-size: 7.5pt;
     }
     .print-breakdown-bar .item {
         display: flex;
-        gap: 6px;
+        gap: 5px;
+        align-items: center;
+    }
+    .print-breakdown-bar .item span {
+        color: #64748B;
     }
     .print-breakdown-bar .item strong {
         color: #0F172A;
@@ -299,59 +318,68 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
     /* Formal Table */
     .table-formal-print {
         width: 100%;
+        table-layout: fixed;
         border-collapse: collapse;
         margin-bottom: 12px;
-        font-size: 8pt;
+        font-size: 7.5pt;
     }
     .table-formal-print th, 
     .table-formal-print td {
         border: 1px solid #CBD5E1;
-        padding: 5px 6px;
+        padding: 6px 5px;
         vertical-align: middle;
+        word-wrap: break-word;
     }
     .table-formal-print th {
         background: #F1F5F9;
         font-weight: 800;
-        color: #1E293B;
+        color: #0F172A;
         text-align: left;
+        border-bottom: 1.5px solid #64748B;
     }
     .table-formal-print tbody tr:nth-child(even) {
         background: #F8FAFC;
     }
     .table-formal-print tfoot th {
-        background: #E2E8F0;
+        background: #F1F5F9;
         font-weight: 800;
         border-top: 2px solid #0F172A;
+        border-bottom: 2px solid #0F172A;
+        padding: 7px 6px;
     }
 
     /* Legal Note & Signature */
     .print-legal-note {
         font-size: 7pt;
-        color: #64748B;
+        color: #475569;
         font-style: italic;
-        margin-bottom: 16px;
-        line-height: 1.35;
+        margin-bottom: 18px;
+        line-height: 1.4;
+        border-left: 3px solid #CBD5E1;
+        padding-left: 8px;
     }
     .print-sign-area {
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
         page-break-inside: avoid;
-        margin-top: 15px;
+        margin-top: 18px;
+        padding: 0 10px;
     }
     .print-sign-box {
         text-align: center;
-        width: 175px;
+        width: 165px;
         font-size: 8pt;
     }
     .print-sign-space {
-        height: 55px;
+        height: 52px;
     }
     .print-sign-name {
         font-weight: 800;
         border-bottom: 1px solid #0F172A;
         padding-bottom: 2px;
-        margin-bottom: 2px;
+        margin-bottom: 3px;
+        color: #0F172A;
     }
     .print-sign-role {
         font-size: 7pt;
@@ -640,15 +668,15 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
         <table class="table-formal-print">
             <thead>
                 <tr>
-                    <th style="width:25px;" class="text-center">No</th>
-                    <th style="width:90px;">No. Kuitansi</th>
-                    <th style="width:85px;">Waktu & Tgl</th>
-                    <th>Nama Pasien & RM</th>
-                    <th>Dokter Pemeriksa</th>
-                    <th class="text-center" style="width:65px;">Metode</th>
-                    <th class="text-end" style="width:115px;">Rincian Biaya</th>
-                    <th class="text-end" style="width:115px;">Jumlah Dibayar</th>
-                    <th style="width:80px;">Kasir</th>
+                    <th style="width:4%;" class="text-center">No</th>
+                    <th style="width:14%;">No. Kuitansi</th>
+                    <th style="width:10%;">Waktu</th>
+                    <th style="width:15%;">Pasien & RM</th>
+                    <th style="width:16%;">Dokter</th>
+                    <th class="text-center" style="width:8%;">Metode</th>
+                    <th class="text-end" style="width:14%;">Rincian Biaya</th>
+                    <th class="text-end" style="width:10%;">Dibayar</th>
+                    <th style="width:9%;">Kasir</th>
                 </tr>
             </thead>
             <tbody>
@@ -666,35 +694,34 @@ render_staff_layout('Laporan Pendapatan Klinik', function() use ($tgl_mulai, $tg
                             <td><strong><?= e($t['no_kuitansi']) ?></strong></td>
                             <td>
                                 <div><?= waktu_indo($t['tanggal_bayar']) ?></div>
-                                <div style="font-size:7pt; color:#64748B;"><?= date('d/m/Y', strtotime($t['tanggal_bayar'])) ?></div>
+                                <div style="font-size:6.8pt; color:#64748B;"><?= date('d/m/Y', strtotime($t['tanggal_bayar'])) ?></div>
                             </td>
                             <td>
                                 <strong><?= e($t['nama_pasien']) ?></strong>
-                                <div style="font-size:7pt; color:#64748B;"><?= e($t['no_rm'] ?: 'Walk-in') ?></div>
+                                <div style="font-size:6.8pt; color:#64748B;"><?= e($t['no_rm'] ?: 'Walk-in') ?></div>
                             </td>
-                            <td>Dr. <?= e($t['nama_dokter'] ?: '-') ?></td>
+                            <td><?= e(format_nama_dokter($t['nama_dokter'] ?: '-')) ?></td>
                             <td class="text-center">
-                                <span style="font-size:7pt; font-weight:700; padding:1px 5px; border-radius:3px; background:#F1F5F9; border:1px solid #CBD5E1;">
+                                <span style="font-size:6.8pt; font-weight:700; padding:1px 4px; border-radius:3px; background:#F1F5F9; border:1px solid #CBD5E1;">
                                     <?= strtoupper(e($t['metode'])) ?>
                                 </span>
                             </td>
-                            <td class="text-end" style="font-size:7.5pt; line-height:1.35;">
+                            <td class="text-end" style="font-size:7pt; line-height:1.35;">
                                 <div>Tdk: <?= rupiah($t['biaya_tindakan']) ?></div>
                                 <div style="color:#64748B;">Ksl+Obt: <?= rupiah($t['biaya_konsultasi'] + $t['biaya_obat']) ?></div>
                             </td>
-                            <td class="text-end font-bold" style="color:#0F172A; font-size:8.5pt;">
+                            <td class="text-end font-bold" style="color:#0F172A; font-size:8pt;">
                                 <?= rupiah($t['jumlah_dibayar']) ?>
                             </td>
-                            <td><?= e($t['nama_kasir'] ?: 'Kasir') ?></td>
+                            <td style="font-size:7pt;"><?= e($t['nama_kasir'] ?: 'Kasir') ?></td>
                         </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
             </tbody>
             <tfoot>
                 <tr>
-                    <th colspan="7" class="text-center">TOTAL PENERIMAAN PENDAPATAN KAS BERSIH</th>
-                    <th class="text-end" style="font-size:9pt; font-weight:800; color:#0F172A;"><?= rupiah($grand_total) ?></th>
-                    <th></th>
+                    <th colspan="7" class="text-end" style="padding-right:10px;">TOTAL PENERIMAAN PENDAPATAN KAS BERSIH</th>
+                    <th colspan="2" class="text-end" style="font-size:9pt; font-weight:800; color:#0D9488;"><?= rupiah($grand_total) ?></th>
                 </tr>
             </tfoot>
         </table>
