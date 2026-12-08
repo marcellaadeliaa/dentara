@@ -973,3 +973,263 @@ function get_artikel_image(array $artikel): string {
     return resolve_local_media_asset('assets/img/artikel/' . $slug, 'assets/img/artikel/artikel-sikat-gigi.jpg');
 }
 
+/**
+ * Pastikan tabel event_klinik & event_blast_log tersedia dan terisi contoh event awal (1x saja).
+ */
+function ensure_event_tables(PDO $pdo): void {
+    static $initialized = false;
+    if ($initialized) {
+        return;
+    }
+    $initialized = true;
+
+    $existedBefore = (bool)$pdo->query("SHOW TABLES LIKE 'event_klinik'")->fetchColumn();
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS event_klinik (
+            id_event INT(11) NOT NULL AUTO_INCREMENT,
+            judul VARCHAR(200) NOT NULL,
+            kategori VARCHAR(60) NOT NULL DEFAULT 'Edukasi & Promo',
+            deskripsi TEXT NOT NULL,
+            tanggal_event DATE NOT NULL,
+            jam_mulai TIME NOT NULL DEFAULT '09:00:00',
+            jam_selesai TIME DEFAULT NULL,
+            lokasi VARCHAR(200) NOT NULL DEFAULT 'Klinik Gigi DENTARA',
+            kuota INT(11) DEFAULT NULL,
+            gambar VARCHAR(255) DEFAULT NULL,
+            cta_label VARCHAR(80) NOT NULL DEFAULT 'Daftar Sekarang',
+            cta_url VARCHAR(255) DEFAULT NULL,
+            status ENUM('aktif','draft','selesai') NOT NULL DEFAULT 'aktif',
+            last_blast_at DATETIME DEFAULT NULL,
+            last_blast_notif INT(11) NOT NULL DEFAULT 0,
+            last_blast_email INT(11) NOT NULL DEFAULT 0,
+            created_by INT(11) DEFAULT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id_event),
+            KEY idx_event_status_tanggal (status, tanggal_event)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS event_blast_log (
+            id_blast INT(11) NOT NULL AUTO_INCREMENT,
+            id_event INT(11) NOT NULL,
+            dikirim_oleh INT(11) DEFAULT NULL,
+            kanal ENUM('keduanya','notifikasi','email') NOT NULL DEFAULT 'keduanya',
+            jumlah_notifikasi INT(11) NOT NULL DEFAULT 0,
+            jumlah_email_target INT(11) NOT NULL DEFAULT 0,
+            jumlah_email_terkirim INT(11) NOT NULL DEFAULT 0,
+            daftar_email TEXT DEFAULT NULL,
+            subjek VARCHAR(255) NOT NULL,
+            ringkasan_pesan TEXT NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id_blast),
+            KEY idx_blast_event (id_event)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    if (!$existedBefore && (int)$pdo->query("SELECT COUNT(*) FROM event_klinik")->fetchColumn() === 0) {
+        $stmtSeed = $pdo->prepare("
+            INSERT INTO event_klinik
+                (judul, kategori, deskripsi, tanggal_event, jam_mulai, jam_selesai, lokasi, kuota, gambar, cta_label, cta_url, status)
+            VALUES
+                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'aktif')
+        ");
+
+        $stmtSeed->execute([
+            'Kids Dental Fun Day & Cek Gigi Gratis Anak',
+            'Kids Dental Day',
+            'Ajak si kecil mengenal perawatan gigi tanpa rasa takut bersama tim dokter spesialis gigi anak DENTARA. Termasuk pemeriksaan gigi ringan gratis, edukasi menyikat gigi seru, dan suvenir menarik.',
+            date('Y-m-d', strtotime('+5 days')),
+            '09:00:00',
+            '13:00:00',
+            'Ruang Edukasi & Poli Anak DENTARA',
+            40,
+            'assets/img/artikel/artikel-anak-gigi.jpg',
+            'Daftar Event',
+            null
+        ]);
+
+        $stmtSeed->execute([
+            'Open House Scaling & Konsultasi Behel Akhir Tahun',
+            'Promo Spesial',
+            'Konsultasi langsung rencana pemasangan behel dan pemeriksaan karang gigi bersama dokter gigi DENTARA dengan potongan khusus peserta event serta cek kondisi gigi menyeluruh.',
+            date('Y-m-d', strtotime('+14 days')),
+            '08:30:00',
+            '15:00:00',
+            'Klinik Gigi DENTARA Dago',
+            50,
+            'assets/img/layanan/layanan-scaling.jpg',
+            'Daftar Event',
+            null
+        ]);
+
+        $pdo->prepare("
+            INSERT INTO event_klinik
+                (judul, kategori, deskripsi, tanggal_event, jam_mulai, jam_selesai, lokasi, kuota, gambar, cta_label, cta_url, status)
+            VALUES
+                (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'selesai')
+        ")->execute([
+            'Seminar Kesehatan Gusi & Senyum Sehat Keluarga',
+            'Seminar & Edukasi',
+            'Sesi edukasi interaktif bersama dokter gigi DENTARA mengenai pencegahan radang gusi, perawatan kesehatan mulut keluarga, serta konsultasi tanya-jawab langsung.',
+            date('Y-m-d', strtotime('-10 days')),
+            '09:00:00',
+            '12:00:00',
+            'Ruang Edukasi DENTARA Dago',
+            45,
+            'assets/img/artikel/artikel-saluran-akar.jpg',
+            'Daftar Event',
+            null
+        ]);
+    }
+
+    // Otomatis tandai event aktif yang tanggalnya sudah lewat menjadi 'selesai'
+    $pdo->exec("UPDATE event_klinik SET status = 'selesai' WHERE status = 'aktif' AND tanggal_event < CURDATE()");
+}
+
+/**
+ * Resolve URL gambar untuk Event Klinik (prioritas kolom `gambar`, fallback kategori/judul).
+ */
+function get_event_image(array $event): string {
+    $gambar = trim((string)($event['gambar'] ?? ''));
+    if ($gambar !== '') {
+        if (preg_match('/^https?:\/\//i', $gambar)) {
+            return $gambar;
+        }
+        $clean = ltrim($gambar, '/');
+        if (is_file(__DIR__ . '/../' . $clean)) {
+            return base_url($clean);
+        }
+    }
+
+    $hay = strtolower((string)($event['kategori'] ?? '') . ' ' . (string)($event['judul'] ?? ''));
+    if (strpos($hay, 'anak') !== false || strpos($hay, 'kids') !== false) {
+        return resolve_local_media_asset('assets/img/artikel/artikel-anak-gigi', 'assets/img/artikel/artikel-anak-gigi.jpg');
+    }
+    if (strpos($hay, 'behel') !== false || strpos($hay, 'ortodonti') !== false) {
+        return resolve_local_media_asset('assets/img/layanan/layanan-ortodonti', 'assets/img/layanan/layanan-ortodonti.jpg');
+    }
+    if (strpos($hay, 'scaling') !== false || strpos($hay, 'karang') !== false) {
+        return resolve_local_media_asset('assets/img/layanan/layanan-scaling', 'assets/img/layanan/layanan-scaling.jpg');
+    }
+    if (strpos($hay, 'seminar') !== false || strpos($hay, 'edukasi') !== false || strpos($hay, 'talkshow') !== false) {
+        return resolve_local_media_asset('assets/img/artikel/artikel-saluran-akar', 'assets/img/artikel/artikel-saluran-akar.jpg');
+    }
+    return resolve_local_media_asset('assets/img/layanan/layanan-checkup', 'assets/img/layanan/layanan-checkup.jpg');
+}
+
+/**
+ * Bangun tautan WhatsApp resmi klinik dengan pesan pendaftaran event otomatis.
+ */
+function get_event_whatsapp_url(array $event, array $klinik = []): string {
+    $rawWa = preg_replace('/[^0-9]/', '', (string)($klinik['whatsapp'] ?? '6281234567890'));
+    if ($rawWa === '') {
+        $rawWa = '6281234567890';
+    } elseif (strpos($rawWa, '0') === 0) {
+        $rawWa = '62' . substr($rawWa, 1);
+    }
+
+    $clinicName = trim((string)($klinik['nama_klinik'] ?? 'DENTARA'));
+    $tgl = !empty($event['tanggal_event']) ? tanggal_indo($event['tanggal_event'], true) : '';
+    $jam = !empty($event['jam_mulai']) ? substr((string)$event['jam_mulai'], 0, 5) . ' WIB' : '';
+    $judul = trim((string)($event['judul'] ?? 'Event Klinik'));
+
+    $msg = "Halo Admin {$clinicName}, saya ingin mendaftar event \"{$judul}\""
+        . ($tgl !== '' ? " pada {$tgl}" : '')
+        . ($jam !== '' ? " pukul {$jam}" : '')
+        . ". Mohon info pendaftarannya ya.";
+
+    return 'https://wa.me/' . $rawWa . '?text=' . rawurlencode($msg);
+}
+
+/**
+ * Kirim email blast HTML ke daftar email pelanggan dan kembalikan ringkasan hasil pengiriman.
+ */
+function kirim_email_blast_event(array $event, array $klinik, array $emailList, string $subjek, string $pesanBody): array {
+    $seen = [];
+    $validEmails = [];
+    foreach ($emailList as $raw) {
+        $addr = trim((string)$raw);
+        $key = strtolower($addr);
+        if ($addr === '' || isset($seen[$key]) || !filter_var($addr, FILTER_VALIDATE_EMAIL)) {
+            continue;
+        }
+        $seen[$key] = true;
+        $validEmails[] = $addr;
+    }
+
+    $clinicName = trim((string)($klinik['nama_klinik'] ?? 'DENTARA Dental Care'));
+    $rawFromEmail = trim((string)($klinik['email'] ?? 'no-reply@dentara.id'));
+    $fromEmail = filter_var($rawFromEmail, FILTER_VALIDATE_EMAIL) ? $rawFromEmail : 'no-reply@dentara.id';
+
+    $ctaHref = get_event_whatsapp_url($event, $klinik);
+    $ctaText = 'Daftar Event via WhatsApp';
+
+    $tglLabel = !empty($event['tanggal_event']) ? tanggal_indo($event['tanggal_event'], true) : '-';
+    $jamMulai = !empty($event['jam_mulai']) ? substr((string)$event['jam_mulai'], 0, 5) : '09:00';
+    $jamSelesai = !empty($event['jam_selesai']) ? substr((string)$event['jam_selesai'], 0, 5) : '';
+    $waktuLabel = $jamMulai . ($jamSelesai !== '' ? ' - ' . $jamSelesai : '') . ' WIB';
+    $lokasiLabel = trim((string)($event['lokasi'] ?? 'Klinik Gigi DENTARA'));
+    $kuotaVal = (int)($event['kuota'] ?? 0);
+    $kuotaHtml = $kuotaVal > 0 ? '<br><strong>Kuota Peserta:</strong> ' . $kuotaVal . ' Orang' : '';
+
+    $pesanHtml = nl2br(e($pesanBody));
+    $htmlBody = '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>' . e($subjek) . '</title></head>'
+        . '<body style="margin:0;padding:24px;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif;color:#1E293B;">'
+        . '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;">'
+        . '<tr><td style="padding:24px 28px;background:linear-gradient(135deg,#2BB5A0 0%,#0F766E 100%);color:#FFFFFF;">'
+        . '<div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;opacity:0.9;">Undangan Event Spesial</div>'
+        . '<h1 style="margin:6px 0 0;font-size:22px;line-height:1.3;">' . e($event['judul'] ?? $subjek) . '</h1>'
+        . '</td></tr>'
+        . '<tr><td style="padding:24px 28px;font-size:14px;line-height:1.65;">'
+        . '<div style="background:#F0FDFA;border:1px solid #99F6E4;border-radius:12px;padding:14px 16px;margin-bottom:18px;font-size:13.5px;color:#0F172A;">'
+        . '<strong>Tanggal:</strong> ' . e($tglLabel)
+        . '<br><strong>Waktu:</strong> ' . e($waktuLabel)
+        . '<br><strong>Lokasi:</strong> ' . e($lokasiLabel)
+        . $kuotaHtml
+        . '</div>'
+        . '<p style="margin:0 0 20px;">' . $pesanHtml . '</p>'
+        . '<div style="text-align:center;margin:24px 0 8px;">'
+        . '<a href="' . e($ctaHref) . '" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#2BB5A0;color:#FFFFFF;font-weight:700;text-decoration:none;font-size:14px;">' . e($ctaText) . '</a>'
+        . '</div>'
+        . '</td></tr>'
+        . '<tr><td style="padding:16px 28px;background:#F8FAFC;border-top:1px solid #E2E8F0;font-size:12px;color:#64748B;">'
+        . e($clinicName) . ' &bull; ' . e($klinik['alamat'] ?? '')
+        . '</td></tr>'
+        . '</table></body></html>';
+
+    $encodedSubject = '=?UTF-8?B?' . base64_encode($subjek) . '?=';
+    $headers = implode("\r\n", [
+        'MIME-Version: 1.0',
+        'Content-Type: text/html; charset=UTF-8',
+        'From: ' . str_replace(["\r", "\n"], '', $clinicName) . ' <' . $fromEmail . '>',
+        'Reply-To: ' . $fromEmail,
+        'X-Mailer: DENTARA-EventBlast/1.0',
+    ]);
+
+    $sent = 0;
+    $logged = 0;
+    $details = [];
+    foreach ($validEmails as $addr) {
+        $ok = @mail($addr, $encodedSubject, $htmlBody, $headers);
+        if ($ok) {
+            $sent++;
+        } else {
+            $logged++;
+        }
+        $details[] = [
+            'email'  => $addr,
+            'status' => $ok ? 'terkirim' : 'antrean_lokal',
+        ];
+    }
+
+    return [
+        'target'          => count($validEmails),
+        'sent'            => $sent,
+        'fallback_logged' => $logged,
+        'emails'          => $details,
+    ];
+}
+

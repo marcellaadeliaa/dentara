@@ -766,4 +766,34 @@ $totShift6 = (float)$pdo->query("SELECT COALESCE(SUM(jumlah_dibayar), 0) FROM pe
 $pdo->prepare("UPDATE shift_kasir SET total_sistem = ?, total_fisik = ?, selisih = 0.00 WHERE id_shift = 6")
     ->execute([$totShift6, $totShift6]);
 
+// 11. Tabel Event Klinik & Log Blast Email/Notifikasi
+$hasEventTbl = db_has_table($pdo, 'event_klinik');
+$hasBlastTbl = db_has_table($pdo, 'event_blast_log');
+ensure_event_tables($pdo);
+if (!$hasEventTbl || !$hasBlastTbl) {
+    $applied++;
+    echo "[+] Buat tabel event_klinik & event_blast_log\n";
+}
+if ((int)$pdo->query("SELECT COUNT(*) FROM event_klinik WHERE status = 'selesai'")->fetchColumn() === 0) {
+    $pdo->prepare("
+        INSERT INTO event_klinik
+            (judul, kategori, deskripsi, tanggal_event, jam_mulai, jam_selesai, lokasi, kuota, gambar, cta_label, cta_url, status)
+        VALUES
+            (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'selesai')
+    ")->execute([
+        'Seminar Kesehatan Gusi & Senyum Sehat Keluarga',
+        'Seminar & Edukasi',
+        'Sesi edukasi interaktif bersama dokter gigi DENTARA mengenai pencegahan radang gusi, perawatan kesehatan mulut keluarga, serta konsultasi tanya-jawab langsung.',
+        date('Y-m-d', strtotime('-10 days')),
+        '09:00:00',
+        '12:00:00',
+        'Ruang Edukasi DENTARA Dago',
+        45,
+        'assets/img/artikel/artikel-saluran-akar.jpg',
+        'Daftar Event'
+    ]);
+    $applied++;
+    echo "[+] Tambah 1 contoh Event Selesai (arsip)\n";
+}
+
 echo "\n=== SINKRONISASI SELESAI (Total perubahan diterapkan: {$applied}) ===\n";
