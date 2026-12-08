@@ -33,6 +33,20 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
     $stmt_promo = $pdo->query("SELECT * FROM promo_banner WHERE status = 'aktif' AND CURRENT_DATE() BETWEEN tanggal_mulai AND tanggal_selesai ORDER BY id_promo DESC");
     $promos = $stmt_promo->fetchAll();
 
+    // 2B. Next Event Mendatang (maksimal 2 terdekat di beranda)
+    ensure_event_tables($pdo);
+    $stmt_events = $pdo->query("
+        SELECT * FROM event_klinik
+        WHERE status = 'aktif' AND tanggal_event >= CURDATE()
+        ORDER BY tanggal_event ASC, jam_mulai ASC
+        LIMIT 2
+    ");
+    $upcoming_events = $stmt_events->fetchAll();
+    $total_past_events = (int)$pdo->query("
+        SELECT COUNT(*) FROM event_klinik
+        WHERE status = 'selesai' OR (status = 'aktif' AND tanggal_event < CURDATE())
+    ")->fetchColumn();
+
     // 3. Layanan Unggulan
     $stmt_layanan = $pdo->query("SELECT * FROM layanan WHERE status = 'aktif' ORDER BY id_layanan ASC LIMIT 6");
     $layanan_list = $stmt_layanan->fetchAll();
@@ -160,6 +174,83 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
             </a>
         </div>
     </div>
+</section>
+<?php endif; ?>
+
+<!-- NEXT EVENT KLINIK -->
+<?php if (!empty($upcoming_events) || $total_past_events > 0):
+    $evCount     = count($upcoming_events);
+    $colsClass   = 'cols-' . min(2, max(1, $evCount));
+    $shortMonths = [1=>'Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+    $shortDays   = ['Sun'=>'Min','Mon'=>'Sen','Tue'=>'Sel','Wed'=>'Rab','Thu'=>'Kam','Fri'=>'Jum','Sat'=>'Sab'];
+?>
+<section id="next-event" class="container next-event-section">
+    <div class="next-event-header">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="badge badge-mint" style="font-size:11px;"><i class="bx bxs-calendar-event"></i> NEXT EVENT</span>
+            <h2 style="font-size:clamp(18px, 2.2vw, 22px); margin:0;">Agenda &amp; Event Klinik</h2>
+        </div>
+        <a href="<?= base_url('event.php') ?>" class="btn btn-secondary btn-sm" style="font-size:12.5px; padding:6px 12px;">
+            Lihat Semua Event <i class="bx bx-right-arrow-alt"></i>
+        </a>
+    </div>
+
+    <?php if (!empty($upcoming_events)): ?>
+    <div class="next-event-cards <?= $colsClass ?>">
+        <?php foreach ($upcoming_events as $idx => $ev):
+            $evTs        = strtotime($ev['tanggal_event']);
+            $diffDays    = (int)floor(($evTs - strtotime($today)) / 86400);
+            $evChip      = date('j', $evTs) . ' ' . ($shortMonths[(int)date('n', $evTs)] ?? date('M', $evTs));
+            $evDayName   = $shortDays[date('D', $evTs)] ?? '';
+            $evCountdown = $diffDays === 0 ? 'Hari Ini' : ($diffDays === 1 ? 'Besok' : 'H-' . $diffDays);
+            $evWaktu     = substr((string)$ev['jam_mulai'], 0, 5)
+                . (!empty($ev['jam_selesai']) ? ' - ' . substr((string)$ev['jam_selesai'], 0, 5) : '')
+                . ' WIB';
+            $evWaHref    = get_event_whatsapp_url($ev, $klinik ?: []);
+        ?>
+        <article class="next-event-card <?= $idx === 0 ? 'is-nearest' : '' ?>">
+            <div class="next-event-thumb">
+                <img src="<?= e(get_event_image($ev)) ?>" alt="<?= e($ev['judul']) ?>" loading="lazy">
+                <span class="next-event-date-chip"><?= e($evChip) ?></span>
+            </div>
+            <div class="next-event-content">
+                <div class="next-event-top">
+                    <span class="next-event-cat"><?= e($ev['kategori']) ?></span>
+                    <span class="next-event-cd"><?= e($evCountdown) ?></span>
+                </div>
+                <h3 class="next-event-title"><?= e($ev['judul']) ?></h3>
+                <div class="next-event-info">
+                    <span>
+                        <i class="bx bx-time-five"></i>
+                        <?= e($evWaktu) ?><?= !empty($ev['kuota']) ? ' &bull; Kuota ' . (int)$ev['kuota'] : '' ?>
+                    </span>
+                    <span title="<?= e($ev['lokasi']) ?>">
+                        <i class="bx bx-map"></i>
+                        <?= e($ev['lokasi']) ?>
+                    </span>
+                </div>
+                <div class="next-event-foot">
+                    <span class="next-event-date-txt">
+                        <i class="bx bx-calendar text-primary"></i> <?= e(($evDayName ? $evDayName . ', ' : '') . $evChip . ' ' . date('Y', $evTs)) ?>
+                    </span>
+                    <a href="<?= e($evWaHref) ?>" target="_blank" rel="noopener" class="btn btn-primary btn-sm next-event-cta no-spa">
+                        <i class="bx bxl-whatsapp"></i> Daftar Event
+                    </a>
+                </div>
+            </div>
+        </article>
+        <?php endforeach; ?>
+    </div>
+    <?php else: ?>
+    <div class="card p-4 d-flex align-items-center justify-content-between flex-wrap gap-3" style="border-radius:14px;">
+        <div class="text-muted" style="font-size:14px;">
+            <i class="bx bx-calendar-check text-primary"></i> Belum ada event mendatang saat ini.
+        </div>
+        <a href="<?= base_url('event.php?filter=selesai') ?>" class="btn btn-secondary btn-sm">
+            Lihat Arsip Event Selesai (<?= $total_past_events ?>) <i class="bx bx-right-arrow-alt"></i>
+        </a>
+    </div>
+    <?php endif; ?>
 </section>
 <?php endif; ?>
 

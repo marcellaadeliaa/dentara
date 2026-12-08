@@ -105,6 +105,7 @@ function render_public_layout(string $title, callable $content_callback, string 
                 <a href="<?= base_url('layanan.php') ?>" data-nav-key="layanan" class="nav-link-public <?= $active_page === 'layanan' ? 'active' : '' ?>">Layanan & Tarif</a>
                 <a href="<?= base_url('dokter.php') ?>" data-nav-key="dokter" class="nav-link-public <?= $active_page === 'dokter' ? 'active' : '' ?>">Dokter & Jadwal</a>
                 <a href="<?= base_url('tracker.php') ?>" data-nav-key="tracker" class="nav-link-public <?= $active_page === 'tracker' ? 'active' : '' ?>">Live Antrean</a>
+                <a href="<?= base_url('event.php') ?>" data-nav-key="event" class="nav-link-public <?= $active_page === 'event' ? 'active' : '' ?>">Event</a>
                 <a href="<?= base_url('artikel.php') ?>" data-nav-key="artikel" class="nav-link-public <?= $active_page === 'artikel' ? 'active' : '' ?>">Edukasi Gigi</a>
                 <a href="<?= base_url('faq.php') ?>" data-nav-key="faq" class="nav-link-public <?= $active_page === 'faq' ? 'active' : '' ?>">FAQ</a>
             </nav>
@@ -177,6 +178,7 @@ function render_public_layout(string $title, callable $content_callback, string 
                         <li><a href="<?= base_url('tracker.php') ?>" class="text-muted">Pantau Live Antrean</a></li>
                         <li><a href="<?= base_url('layanan.php') ?>" class="text-muted">Daftar Biaya & Tarif</a></li>
                         <li><a href="<?= base_url('dokter.php') ?>" class="text-muted">Jadwal Praktik Dokter</a></li>
+                        <li><a href="<?= base_url('event.php') ?>" class="text-muted">Agenda &amp; Event Klinik</a></li>
                         <li><a href="<?= base_url('artikel.php') ?>" class="text-muted">Tips & Edukasi Gigi</a></li>
                     </ul>
                 </div>
