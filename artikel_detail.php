@@ -43,8 +43,8 @@ render_public_layout($artikel['judul'], function() use ($artikel, $rekomendasi) 
     <div class="grid grid-cols-3 gap-6 align-items-start">
         <!-- Main Article Content (Span 2) -->
         <article class="card p-6" style="grid-column: span 2; border-radius:var(--radius-lg);">
-            <div style="height:240px; background:var(--grad-hero); border-radius:var(--radius-md); display:flex; align-items:center; justify-content:center; color:var(--primary); font-size:72px; margin-bottom:24px;">
-                <i class="bx bxs-heart-circle"></i>
+            <div class="article-hero-media">
+                <img src="<?= e(get_artikel_image($artikel)) ?>" alt="<?= e($artikel['judul']) ?>">
             </div>
 
             <div class="d-flex align-items-center gap-3 text-muted mb-3" style="font-size:13px;">
@@ -85,17 +85,22 @@ render_public_layout($artikel['judul'], function() use ($artikel, $rekomendasi) 
                 <h3 style="font-size:18px; margin-bottom:16px; border-bottom:1px solid var(--border-color); padding-bottom:10px;">
                     <i class="bx bx-news text-primary"></i> Artikel Terkait Lainnya
                 </h3>
-                <div style="display:flex; flex-direction:column; gap:16px;">
+                <div style="display:flex; flex-direction:column; gap:14px;">
                     <?php foreach ($rekomendasi as $rec): ?>
-                    <div>
-                        <span style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:2px;">
-                            <?= tanggal_indo(date('Y-m-d', strtotime($rec['created_at']))) ?>
-                        </span>
-                        <h4 style="font-size:15px; margin:0; line-height:1.3;">
-                            <a href="<?= base_url('artikel_detail.php?slug=' . $rec['slug']) ?>" style="color:var(--text-main);">
-                                <?= e($rec['judul']) ?>
-                            </a>
-                        </h4>
+                    <div class="d-flex align-items-center gap-3">
+                        <a href="<?= base_url('artikel_detail.php?slug=' . $rec['slug']) ?>" style="width:68px; height:52px; border-radius:8px; overflow:hidden; flex-shrink:0; display:block; background:var(--grad-hero);">
+                            <img src="<?= e(get_artikel_image($rec)) ?>" alt="<?= e($rec['judul']) ?>" style="width:100%; height:100%; object-fit:cover; display:block;" loading="lazy">
+                        </a>
+                        <div style="min-width:0;">
+                            <span style="font-size:11px; color:var(--text-muted); display:block; margin-bottom:2px;">
+                                <?= tanggal_indo(date('Y-m-d', strtotime($rec['created_at']))) ?>
+                            </span>
+                            <h4 style="font-size:13.5px; margin:0; line-height:1.3;">
+                                <a href="<?= base_url('artikel_detail.php?slug=' . $rec['slug']) ?>" style="color:var(--text-main);">
+                                    <?= e($rec['judul']) ?>
+                                </a>
+                            </h4>
+                        </div>
                     </div>
                     <?php endforeach; ?>
                 </div>

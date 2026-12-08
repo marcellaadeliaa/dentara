@@ -85,15 +85,18 @@ render_public_layout('Katalog Layanan & Estimasi Biaya', function() {
         <div class="grid grid-cols-3 gap-6">
             <?php foreach ($layanan as $item): ?>
             <div class="card card-hover" style="display:flex; flex-direction:column;">
-                <div class="d-flex align-items-center justify-content-between mb-3">
-                    <span class="badge badge-mint"><?= e($item['kategori']) ?></span>
-                    <span class="text-muted" style="font-size:12px;">
-                        <i class="bx bx-time"></i> ±<?= $item['estimasi_menit'] ?> Menit
+                <div class="card-media-thumb">
+                    <img src="<?= e(get_layanan_image($item)) ?>" alt="<?= e($item['nama_layanan']) ?>" loading="lazy">
+                    <span class="card-media-badge"><?= e($item['kategori']) ?></span>
+                </div>
+                <div class="d-flex align-items-center justify-content-between mb-2">
+                    <h3 style="font-size:18px; margin:0; line-height:1.3; color:var(--text-main);">
+                        <?= e($item['nama_layanan']) ?>
+                    </h3>
+                    <span class="text-muted" style="font-size:12px; white-space:nowrap; margin-left:8px;">
+                        <i class="bx bx-time"></i> ±<?= $item['estimasi_menit'] ?> mnt
                     </span>
                 </div>
-                <h3 style="font-size:18px; margin-bottom:8px; line-height:1.3; color:var(--text-main);">
-                    <?= e($item['nama_layanan']) ?>
-                </h3>
                 <p class="text-muted" style="font-size:14px; line-height:1.6; margin-bottom:16px;">
                     <?= e($item['deskripsi']) ?>
                 </p>

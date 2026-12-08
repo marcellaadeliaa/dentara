@@ -27,12 +27,15 @@ $stmt = $pdo->prepare("
         COALESCE(p.nama_pasien, res.nama_tamu) as nama_pasien,
         p.no_rm, p.nik, p.tgl_lahir, p.jenis_kelamin, p.no_hp, p.alergi_obat, p.kondisi_medis,
         u.nama_lengkap as nama_dokter, d.spesialisasi, d.no_str,
-        a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas
+        a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas,
+        t.id_tagihan, t.status AS status_tagihan,
+        (SELECT pem.no_kuitansi FROM pembayaran pem WHERE pem.id_tagihan = t.id_tagihan ORDER BY pem.id_pembayaran DESC LIMIT 1) AS no_kuitansi
     FROM resep r
     JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
     LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
     LEFT JOIN antrian a ON rm.id_antrian = a.id_antrian
     LEFT JOIN reservasi res ON a.id_reservasi = res.id_reservasi
+    LEFT JOIN tagihan t ON rm.id_antrian = t.id_antrian
     JOIN dokter d ON rm.id_dokter = d.id_dokter
     JOIN pengguna u ON d.id_pengguna = u.id_pengguna
     WHERE r.id_resep = ?
@@ -68,19 +71,37 @@ render_staff_layout('Detail Resep #' . $id_resep, function() use ($resep, $items
                 <h1 style="font-family:var(--font-heading); margin:0;">Lembar Resep Dokter #<?= $resep['id_resep'] ?></h1>
                 <span class="text-muted" style="font-size:var(--text-sm);">Dibuat pada: <?= format_datetime_indo($resep['created_at']) ?></span>
             </div>
-            <div>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
                 <?php
-                $status_class = match($resep['status']) {
-                    'antrean' => 'badge-warning',
-                    'disiapkan' => 'badge-mint',
-                    'selesai' => 'badge-success',
-                    'dikembalikan' => 'badge-danger',
-                    default => 'badge-secondary'
-                };
+                $is_lunas_kasir = (($resep['status_tagihan'] ?? '') === 'lunas');
+                if ($resep['status'] === 'selesai' && $is_lunas_kasir) {
+                    $status_class = 'badge-success';
+                    $status_text  = 'Lunas' . (!empty($resep['no_kuitansi']) ? ' (' . $resep['no_kuitansi'] . ')' : '');
+                } else {
+                    $status_class = match($resep['status']) {
+                        'antrean'      => 'badge-warning',
+                        'disiapkan'    => 'badge-mint',
+                        'selesai'      => 'badge-info',
+                        'dikembalikan' => 'badge-danger',
+                        default        => 'badge-secondary'
+                    };
+                    $status_text = match($resep['status']) {
+                        'antrean'      => 'Menunggu Diracik',
+                        'disiapkan'    => 'Sedang Diracik',
+                        'selesai'      => 'Selesai (Belum Bayar)',
+                        'dikembalikan' => 'Dikembalikan',
+                        default        => ucfirst($resep['status'])
+                    };
+                }
                 ?>
                 <span class="badge <?= $status_class ?>" style="font-size:var(--text-sm); padding:6px 14px;">
-                    Status: <?= ucfirst($resep['status']) ?>
+                    <?= $resep['status'] === 'selesai' && $is_lunas_kasir ? '<i class="bx bx-check-double"></i> ' : '' ?>Status: <?= e($status_text) ?>
                 </span>
+                <?php if ($resep['status'] !== 'selesai'): ?>
+                    <span class="badge <?= $is_lunas_kasir ? 'badge-success' : 'badge-warning' ?>" style="font-size:12px; padding:6px 12px;">
+                        Kasir: <?= $is_lunas_kasir ? 'Sudah Lunas' : 'Belum Bayar' ?>
+                    </span>
+                <?php endif; ?>
             </div>
         </div>
     </div>

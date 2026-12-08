@@ -26,12 +26,15 @@ try {
             COALESCE(p.nama_pasien, res.nama_tamu) as nama_pasien,
             p.no_rm, p.alergi_obat,
             d.id_dokter, u.nama_lengkap as nama_dokter, d.spesialisasi,
-            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas
+            a.nomor_antrian, a.kode_antrian, a.nama_ruangan, a.prioritas,
+            t.id_tagihan, t.status AS status_tagihan,
+            (SELECT pem.no_kuitansi FROM pembayaran pem WHERE pem.id_tagihan = t.id_tagihan ORDER BY pem.id_pembayaran DESC LIMIT 1) AS no_kuitansi
         FROM resep r
         JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
         LEFT JOIN pasien p ON rm.id_pasien = p.id_pasien
         LEFT JOIN antrian a ON rm.id_antrian = a.id_antrian
         LEFT JOIN reservasi res ON a.id_reservasi = res.id_reservasi
+        LEFT JOIN tagihan t ON rm.id_antrian = t.id_antrian
         JOIN dokter d ON rm.id_dokter = d.id_dokter
         JOIN pengguna u ON d.id_pengguna = u.id_pengguna
         WHERE (r.status IN ('antrean', 'disiapkan') OR DATE(r.created_at) = ?)
@@ -54,10 +57,15 @@ try {
     $data = [];
     $total_antrean = 0;
     $total_disiapkan = 0;
+    $total_lunas_today = 0;
 
     foreach ($resep_list as $row) {
+        $is_lunas = (($row['status_tagihan'] ?? '') === 'lunas');
         if ($row['status'] === 'antrean') $total_antrean++;
         if ($row['status'] === 'disiapkan') $total_disiapkan++;
+        if ($row['status'] === 'selesai' && $is_lunas && date('Y-m-d', strtotime($row['created_at'])) === $today) {
+            $total_lunas_today++;
+        }
 
         $stmt_items = $pdo->prepare("
             SELECT rd.*, o.nama_obat, o.satuan, o.stok
@@ -78,6 +86,9 @@ try {
             'id_resep'             => (int)$row['id_resep'],
             'id_rekam'             => (int)$row['id_rekam'],
             'status'               => $row['status'],
+            'status_tagihan'       => $row['status_tagihan'] ?? 'belum_bayar',
+            'is_lunas'             => $is_lunas,
+            'no_kuitansi'          => $row['no_kuitansi'] ?? '',
             'catatan'              => $row['catatan_apoteker'],
             'tanggal_iso'          => $tgl_iso,
             'tanggal'              => tanggal_indo($tgl_iso, true),
@@ -98,13 +109,23 @@ try {
         ];
     }
 
+    $total_lunas_all = (int)$pdo->query("
+        SELECT COUNT(*)
+        FROM resep r
+        JOIN rekam_medis rm ON r.id_rekam = rm.id_rekam
+        JOIN tagihan t ON rm.id_antrian = t.id_antrian
+        WHERE t.status = 'lunas'
+    ")->fetchColumn();
+
     echo json_encode([
         'status' => 'success',
         'timestamp' => time(),
         'counts' => [
-            'total_antrean'   => $total_antrean,
-            'total_disiapkan' => $total_disiapkan,
-            'total_aktif'     => count($data)
+            'total_antrean'     => $total_antrean,
+            'total_disiapkan'   => $total_disiapkan,
+            'total_lunas_today' => $total_lunas_today,
+            'total_lunas_all'   => $total_lunas_all,
+            'total_aktif'       => count($data)
         ],
         'data' => $data
     ]);

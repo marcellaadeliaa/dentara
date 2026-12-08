@@ -175,12 +175,15 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
 
     <div class="grid grid-cols-3 gap-6">
         <?php foreach ($layanan_list as $lay): ?>
-        <div class="card card-hover">
-            <div class="d-flex align-items-center justify-content-between mb-3">
-                <span class="badge badge-mint"><?= e($lay['kategori']) ?></span>
-                <span class="text-muted" style="font-size:12px;"><i class="bx bx-time"></i> ±<?= $lay['estimasi_menit'] ?> menit</span>
+        <div class="card card-hover" style="display:flex; flex-direction:column;">
+            <div class="card-media-thumb">
+                <img src="<?= e(get_layanan_image($lay)) ?>" alt="<?= e($lay['nama_layanan']) ?>" loading="lazy">
+                <span class="card-media-badge"><?= e($lay['kategori']) ?></span>
             </div>
-            <h3 style="font-size:var(--text-lg); margin-bottom:8px; line-height:1.3;"><?= e($lay['nama_layanan']) ?></h3>
+            <div class="d-flex align-items-center justify-content-between mb-2">
+                <h3 style="font-size:var(--text-lg); margin:0; line-height:1.3;"><?= e($lay['nama_layanan']) ?></h3>
+                <span class="text-muted" style="font-size:12px; white-space:nowrap; margin-left:8px;"><i class="bx bx-time"></i> ±<?= $lay['estimasi_menit'] ?> mnt</span>
+            </div>
             <p class="text-muted" style="font-size:var(--text-sm); line-height:1.6; margin-bottom:16px;">
                 <?= e($lay['deskripsi']) ?>
             </p>
@@ -287,9 +290,10 @@ render_public_layout('Klinik Gigi Modern & Ramah Keluarga', function() {
     <div class="grid grid-cols-3 gap-6">
         <?php foreach ($artikel_list as $art): ?>
         <div class="card card-hover" style="display:flex; flex-direction:column;">
-            <div style="height:140px; background:var(--grad-hero); border-radius:var(--radius-sm); display:flex; align-items:center; justify-content:center; color:var(--primary); font-size:48px; margin-bottom:16px;">
-                <i class="bx bxs-book-heart"></i>
-            </div>
+            <a href="<?= base_url('artikel_detail.php?slug=' . $art['slug']) ?>" class="card-media-thumb" style="display:block;">
+                <img src="<?= e(get_artikel_image($art)) ?>" alt="<?= e($art['judul']) ?>" loading="lazy">
+                <span class="card-media-badge"><i class="bx bxs-book-heart"></i> Edukasi</span>
+            </a>
             <span class="text-muted" style="font-size:12px; margin-bottom:6px;">
                 <i class="bx bx-calendar"></i> <?= tanggal_indo(date('Y-m-d', strtotime($art['created_at']))) ?> &bull; <?= e($art['penulis']) ?>
             </span>

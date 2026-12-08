@@ -59,9 +59,10 @@ render_public_layout('Edukasi & Tips Kesehatan Gigi', function() {
         <div class="grid grid-cols-3 gap-6">
             <?php foreach ($artikels as $art): ?>
             <div class="card card-hover" style="display:flex; flex-direction:column;">
-                <div style="height:150px; background:var(--grad-hero); border-radius:var(--radius-sm); display:flex; align-items:center; justify-content:center; color:var(--primary); font-size:52px; margin-bottom:16px;">
-                    <i class="bx bxs-book-heart"></i>
-                </div>
+                <a href="<?= base_url('artikel_detail.php?slug=' . $art['slug']) ?>" class="card-media-thumb" style="display:block;">
+                    <img src="<?= e(get_artikel_image($art)) ?>" alt="<?= e($art['judul']) ?>" loading="lazy">
+                    <span class="card-media-badge"><i class="bx bxs-book-heart"></i> Edukasi</span>
+                </a>
                 <div class="text-muted mb-2" style="font-size:12px;">
                     <i class="bx bx-calendar"></i> <?= tanggal_indo(date('Y-m-d', strtotime($art['created_at']))) ?> 
                     &bull; <i class="bx bx-user"></i> <?= e($art['penulis']) ?>

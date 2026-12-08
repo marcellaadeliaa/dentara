@@ -896,3 +896,80 @@ function format_nama_dokter(?string $nama): string {
     return 'drg. ' . $clean;
 }
 
+/**
+ * Resolve asset gambar lokal berdasarkan basename tanpa ekstensi (.jpg / .webp / .png / .svg)
+ */
+function resolve_local_media_asset(string $relativeWithoutExt, string $fallbackRelative): string {
+    $baseDir = __DIR__ . '/../';
+    foreach (['jpg', 'jpeg', 'webp', 'png', 'svg'] as $ext) {
+        $candidate = $relativeWithoutExt . '.' . $ext;
+        if (is_file($baseDir . $candidate)) {
+            return base_url($candidate);
+        }
+    }
+    return base_url($fallbackRelative);
+}
+
+/**
+ * Resolve URL gambar untuk kartu Layanan Medis Gigi (fallback cerdas per nama/kategori)
+ */
+function get_layanan_image(array $layanan): string {
+    $nama = strtolower((string)($layanan['nama_layanan'] ?? ''));
+    $kat  = strtolower((string)($layanan['kategori'] ?? ''));
+
+    $slug = 'layanan-checkup';
+    if (strpos($nama, 'scaling') !== false || strpos($nama, 'karang') !== false) {
+        $slug = 'layanan-scaling';
+    } elseif (strpos($nama, 'fluoride') !== false) {
+        $slug = 'layanan-fluoride';
+    } elseif (strpos($nama, 'check-up') !== false || strpos($nama, 'konsultasi') !== false) {
+        $slug = 'layanan-checkup';
+    } elseif (strpos($nama, 'tambal') !== false || strpos($nama, 'komposit') !== false) {
+        $slug = 'layanan-tambal';
+    } elseif (strpos($nama, 'saluran akar') !== false || strpos($nama, 'psa') !== false) {
+        $slug = 'layanan-psa';
+    } elseif (strpos($nama, 'crown') !== false || strpos($nama, 'mahkota') !== false || strpos($nama, 'zirconia') !== false) {
+        $slug = 'layanan-crown';
+    } elseif ($kat === 'ortodonti' || strpos($nama, 'behel') !== false || strpos($nama, 'kawat') !== false) {
+        $slug = 'layanan-ortodonti';
+    } elseif ($kat === 'bedah' || strpos($nama, 'odontektomi') !== false || strpos($nama, 'pencabutan gigi dewasa') !== false) {
+        $slug = 'layanan-bedah';
+    } elseif ($kat === 'anak' || strpos($nama, 'anak') !== false || strpos($nama, 'susu') !== false || strpos($nama, 'sealant') !== false) {
+        $slug = 'layanan-anak';
+    } elseif ($kat === 'konservasi') {
+        $slug = 'layanan-tambal';
+    } elseif ($kat === 'preventif') {
+        $slug = 'layanan-scaling';
+    }
+
+    return resolve_local_media_asset('assets/img/layanan/' . $slug, 'assets/img/layanan/layanan-scaling.jpg');
+}
+
+/**
+ * Resolve URL gambar untuk kartu Artikel / Berita Edukasi (prioritaskan kolom DB `gambar`, fallback per slug/judul)
+ */
+function get_artikel_image(array $artikel): string {
+    $gambar = trim((string)($artikel['gambar'] ?? ''));
+    if ($gambar !== '') {
+        if (preg_match('/^https?:\/\//i', $gambar)) {
+            return $gambar;
+        }
+        $clean = ltrim($gambar, '/');
+        if (is_file(__DIR__ . '/../' . $clean)) {
+            return base_url($clean);
+        }
+    }
+
+    $hay = strtolower((string)($artikel['slug'] ?? '') . ' ' . (string)($artikel['judul'] ?? ''));
+    $slug = 'artikel-sikat-gigi';
+    if (strpos($hay, 'anak') !== false) {
+        $slug = 'artikel-anak-gigi';
+    } elseif (strpos($hay, 'saluran') !== false || strpos($hay, 'cabut') !== false || strpos($hay, 'psa') !== false) {
+        $slug = 'artikel-saluran-akar';
+    } elseif (strpos($hay, 'karang') !== false || strpos($hay, 'scaling') !== false) {
+        $slug = 'artikel-scaling-karang';
+    }
+
+    return resolve_local_media_asset('assets/img/artikel/' . $slug, 'assets/img/artikel/artikel-sikat-gigi.jpg');
+}
+
