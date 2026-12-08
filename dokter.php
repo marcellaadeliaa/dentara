@@ -63,6 +63,21 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
         foreach ($stmt_j->fetchAll() as $j) {
             $jadwal_by_dokter[(int)$j['id_dokter']][] = $j;
         }
+
+        ensure_rating_keluhan_tables($pdo);
+        $rating_by_dokter = [];
+        $stmt_rt = $pdo->prepare("
+            SELECT id_dokter, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS total_ulasan
+            FROM rating_kunjungan
+            WHERE id_dokter IN ({$placeholders})
+            GROUP BY id_dokter
+        ");
+        $stmt_rt->execute($doc_ids);
+        foreach ($stmt_rt->fetchAll() as $rt) {
+            $rating_by_dokter[(int)$rt['id_dokter']] = $rt;
+        }
+    } else {
+        $rating_by_dokter = [];
     }
 
     $spesialisasi_options = ['Semua', 'Dokter Gigi', 'Konservasi', 'Ortodonti', 'Bedah Mulut', 'Pedodonti', 'Periodonti'];
@@ -109,6 +124,7 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
             $doc_id = (int)$doc['id_dokter'];
             $cuti_aktif = $cuti_by_dokter[$doc_id] ?? null;
             $jadwal = $jadwal_by_dokter[$doc_id] ?? [];
+            $rat_dok = $rating_by_dokter[$doc_id] ?? null;
         ?>
         <div class="card p-6 card-hover">
             <div class="d-flex flex-column flex-md-row gap-6 align-items-start">
@@ -128,6 +144,9 @@ render_public_layout('Direktori Dokter & Jadwal Praktik', function() {
                         <span><i class="bx bx-door-open text-primary"></i> Ruang Default: <?= e($doc['ruangan_default'] ?: 'Ruang 1') ?></span>
                         <?php if (!empty($doc['kode_dokter'])): ?>
                             <span><i class="bx bx-hash text-primary"></i> Kode Dokter: <strong><?= e($doc['kode_dokter']) ?></strong></span>
+                        <?php endif; ?>
+                        <?php if (!empty($rat_dok) && (int)$rat_dok['total_ulasan'] > 0): ?>
+                            <span><i class="bx bxs-star" style="color:#F59E0B;"></i> <strong><?= number_format((float)$rat_dok['avg_rating'], 1) ?></strong>/5 (<?= (int)$rat_dok['total_ulasan'] ?> ulasan)</span>
                         <?php endif; ?>
                     </div>
                     <p class="text-muted" style="font-size:14px; line-height:1.6; margin-bottom:16px;">

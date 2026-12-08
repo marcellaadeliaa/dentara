@@ -796,4 +796,13 @@ if ((int)$pdo->query("SELECT COUNT(*) FROM event_klinik WHERE status = 'selesai'
     echo "[+] Tambah 1 contoh Event Selesai (arsip)\n";
 }
 
+// 12. Tabel Rating Kunjungan & Keluhan Dokter (Privat Admin)
+$hasRatingTbl  = db_has_table($pdo, 'rating_kunjungan');
+$hasKeluhanTbl = db_has_table($pdo, 'keluhan_dokter');
+ensure_rating_keluhan_tables($pdo);
+if (!$hasRatingTbl || !$hasKeluhanTbl) {
+    $applied++;
+    echo "[+] Buat tabel rating_kunjungan & keluhan_dokter\n";
+}
+
 echo "\n=== SINKRONISASI SELESAI (Total perubahan diterapkan: {$applied}) ===\n";

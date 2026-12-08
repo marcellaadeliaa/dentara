@@ -74,6 +74,24 @@ render_patient_layout('Dashboard Pasien', function() {
 
     // Rencana Konsultasi / Kontrol Lanjutan dari Dokter
     $rencana_kontrol_list = get_rencana_kontrol_pasien($pdo, (int)$id_pasien);
+
+    // Kunjungan selesai terbaru yang belum diberi rating
+    ensure_rating_keluhan_tables($pdo);
+    $stmt_unrated = $pdo->prepare("
+        SELECT r.id_reservasi, r.kode_booking, r.tanggal, u.nama_lengkap AS nama_dokter
+        FROM reservasi r
+        JOIN dokter d ON r.id_dokter = d.id_dokter
+        JOIN pengguna u ON d.id_pengguna = u.id_pengguna
+        LEFT JOIN rating_kunjungan rk ON rk.id_reservasi = r.id_reservasi
+        WHERE r.id_pasien = ?
+          AND r.status = 'selesai'
+          AND rk.id_rating IS NULL
+          AND r.tanggal >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+        ORDER BY r.tanggal DESC, r.id_reservasi DESC
+        LIMIT 1
+    ");
+    $stmt_unrated->execute([$id_pasien]);
+    $unrated_visit = $stmt_unrated->fetch();
 ?>
 <div class="patient-dashboard fade-in">
     <!-- GREETING HERO -->
@@ -215,6 +233,25 @@ render_patient_layout('Dashboard Pasien', function() {
                     </div>
                 </div>
             <?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <?php if (!empty($unrated_visit)): ?>
+    <div class="card p-4 mb-6" style="border-left:5px solid #F59E0B; background:rgba(245,158,11,0.06);">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
+            <div>
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <span class="badge badge-gold"><i class="bx bxs-star"></i> BERI RATING KUNJUNGAN</span>
+                    <span class="text-muted" style="font-size:12.5px;"><?= tanggal_indo($unrated_visit['tanggal'], true) ?></span>
+                </div>
+                <div style="font-size:14.5px; font-weight:700; color:var(--text-main);">
+                    Bagaimana pengalaman pemeriksaan bersama <?= e($unrated_visit['nama_dokter']) ?> (#<?= e($unrated_visit['kode_booking']) ?>)?
+                </div>
+            </div>
+            <a href="<?= base_url('pasien/janji_temu.php') ?>" class="btn btn-gold btn-sm">
+                <i class="bx bxs-star"></i> Beri Rating / Keluhan
+            </a>
         </div>
     </div>
     <?php endif; ?>

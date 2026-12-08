@@ -1233,3 +1233,102 @@ function kirim_email_blast_event(array $event, array $klinik, array $emailList, 
     ];
 }
 
+/**
+ * Pastikan tabel rating_kunjungan & keluhan_dokter tersedia dan terisi contoh awal (1x saja).
+ */
+function ensure_rating_keluhan_tables(PDO $pdo): void {
+    static $initialized = false;
+    if ($initialized) {
+        return;
+    }
+    $initialized = true;
+
+    $existedRating  = (bool)$pdo->query("SHOW TABLES LIKE 'rating_kunjungan'")->fetchColumn();
+    $existedKeluhan = (bool)$pdo->query("SHOW TABLES LIKE 'keluhan_dokter'")->fetchColumn();
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS rating_kunjungan (
+            id_rating INT(11) NOT NULL AUTO_INCREMENT,
+            id_reservasi INT(11) NOT NULL,
+            id_pasien INT(11) NOT NULL,
+            id_dokter INT(11) NOT NULL,
+            rating TINYINT(1) NOT NULL,
+            ulasan TEXT DEFAULT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (id_rating),
+            UNIQUE KEY uq_rating_reservasi (id_reservasi),
+            KEY idx_rating_dokter (id_dokter),
+            KEY idx_rating_pasien (id_pasien)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS keluhan_dokter (
+            id_keluhan INT(11) NOT NULL AUTO_INCREMENT,
+            id_reservasi INT(11) NOT NULL,
+            id_pasien INT(11) NOT NULL,
+            id_dokter INT(11) NOT NULL,
+            id_rating INT(11) DEFAULT NULL,
+            kategori VARCHAR(80) NOT NULL DEFAULT 'Pelayanan Dokter',
+            isi_keluhan TEXT NOT NULL,
+            status ENUM('baru','diproses','selesai') NOT NULL DEFAULT 'baru',
+            tanggapan_admin TEXT DEFAULT NULL,
+            ditanggapi_oleh INT(11) DEFAULT NULL,
+            ditanggapi_at DATETIME DEFAULT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            PRIMARY KEY (id_keluhan),
+            KEY idx_keluhan_status (status),
+            KEY idx_keluhan_dokter (id_dokter),
+            KEY idx_keluhan_reservasi (id_reservasi)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    ");
+
+    if (!$existedRating && (int)$pdo->query("SELECT COUNT(*) FROM rating_kunjungan")->fetchColumn() === 0) {
+        $doneVisits = $pdo->query("
+            SELECT id_reservasi, id_pasien, id_dokter
+            FROM reservasi
+            WHERE status = 'selesai' AND id_pasien IS NOT NULL
+            ORDER BY tanggal DESC, id_reservasi DESC
+            LIMIT 2
+        ")->fetchAll();
+        $sampleReviews = [
+            'Pelayanan dokter sangat ramah, penjelasan detail, dan proses perawatan nyaman tanpa rasa sakit.',
+            'Klinik bersih, dokter sabar menjawab semua pertanyaan, dan hasilnya sangat rapi.',
+        ];
+        $stmtSeedR = $pdo->prepare("
+            INSERT IGNORE INTO rating_kunjungan (id_reservasi, id_pasien, id_dokter, rating, ulasan)
+            VALUES (?, ?, ?, 5, ?)
+        ");
+        foreach ($doneVisits as $idx => $v) {
+            $stmtSeedR->execute([
+                (int)$v['id_reservasi'],
+                (int)$v['id_pasien'],
+                (int)$v['id_dokter'],
+                $sampleReviews[$idx] ?? $sampleReviews[0],
+            ]);
+        }
+    }
+
+    if (!$existedKeluhan && (int)$pdo->query("SELECT COUNT(*) FROM keluhan_dokter")->fetchColumn() === 0) {
+        $oldVisit = $pdo->query("
+            SELECT id_reservasi, id_pasien, id_dokter
+            FROM reservasi
+            WHERE status = 'selesai' AND id_pasien IS NOT NULL
+            ORDER BY tanggal ASC, id_reservasi ASC
+            LIMIT 1
+        ")->fetch();
+        if ($oldVisit) {
+            $stmtSeedK = $pdo->prepare("
+                INSERT INTO keluhan_dokter (id_reservasi, id_pasien, id_dokter, id_rating, kategori, isi_keluhan, status)
+                VALUES (?, ?, ?, NULL, 'Ketepatan Waktu', 'Waktu tunggu masuk ruangan kemarin sedikit lebih lama dari jadwal yang tertera, mohon penjadwalan bisa lebih tepat waktu.', 'baru')
+            ");
+            $stmtSeedK->execute([
+                (int)$oldVisit['id_reservasi'],
+                (int)$oldVisit['id_pasien'],
+                (int)$oldVisit['id_dokter'],
+            ]);
+        }
+    }
+}
+

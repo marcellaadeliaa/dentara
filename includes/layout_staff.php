@@ -112,6 +112,9 @@ function render_staff_layout(string $title, callable $content_callback, string $
                         <a href="<?= base_url('admin/kelola_event.php') ?>" class="nav-link <?= $active_menu === 'event' ? 'active' : '' ?>">
                             <i class="bx bxs-calendar-event"></i> <span>Event Klinik</span>
                         </a>
+                        <a href="<?= base_url('admin/kelola_rating_keluhan.php') ?>" class="nav-link <?= $active_menu === 'rating_keluhan' ? 'active' : '' ?>">
+                            <i class="bx bxs-star-half"></i> <span>Rating &amp; Keluhan</span>
+                        </a>
                         <a href="<?= base_url('admin/kelola_kartu.php') ?>" class="nav-link <?= $active_menu === 'kartu' ? 'active' : '' ?>">
                             <i class="bx bxs-trophy"></i> <span>Kartu Gamifikasi</span>
                         </a>
