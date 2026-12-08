@@ -165,6 +165,9 @@ function render_staff_layout(string $title, callable $content_callback, string $
                         <a href="<?= base_url('resepsionis/konfirmasi_reservasi.php') ?>" class="nav-link <?= $active_menu === 'konfirmasi' ? 'active' : '' ?>">
                             <i class="bx bxs-calendar-check"></i> <span>Konfirmasi Reservasi</span>
                         </a>
+                        <a href="<?= base_url('resepsionis/recall_kontrol.php') ?>" class="nav-link <?= $active_menu === 'recall' ? 'active' : '' ?>">
+                            <i class="bx bx-calendar-heart"></i> <span>Kontrol &amp; Recall</span>
+                        </a>
                         <a href="<?= base_url('resepsionis/walkin.php') ?>" class="nav-link <?= $active_menu === 'walkin' ? 'active' : '' ?>">
                             <i class="bx bxs-user-plus"></i> <span>Pendaftaran Walk-In</span>
                         </a>
