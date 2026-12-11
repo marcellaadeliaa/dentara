@@ -75,7 +75,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $metode = $_POST['metode'] ?? 'tunai';
-    $ditanggung_asuransi = (float)($_POST['ditanggung_asuransi'] ?? 0);
+    $raw_asuransi = trim((string)($_POST['ditanggung_asuransi'] ?? '0'));
+    $raw_asuransi_clean = str_replace(['.', ' '], '', $raw_asuransi);
+    $raw_asuransi_clean = str_replace(',', '.', $raw_asuransi_clean);
+    $ditanggung_asuransi = max(0, (float)$raw_asuransi_clean);
     $total_biaya = (float)$tagihan['total_biaya'];
 
     if ($ditanggung_asuransi > $total_biaya) {
@@ -242,7 +245,7 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
                     <!-- Split Bill Asuransi -->
                     <div class="mb-3">
                         <label class="form-label font-bold">Klaim Ditanggung Asuransi (Rp)</label>
-                        <input type="number" name="ditanggung_asuransi" id="input-asuransi" class="form-control" value="0" min="0" max="<?= (float)$tagihan['total_biaya'] ?>" step="1000" oninput="hitungTagihan()">
+                        <input type="text" inputmode="decimal" name="ditanggung_asuransi" id="input-asuransi" class="form-control" value="0" placeholder="0" oninput="formatNominalInput(this); hitungTagihan()">
                         <small class="text-muted">Isi nominal klaim jika pasien memakai asuransi / BPJS / Reimburse.</small>
                     </div>
 
@@ -285,7 +288,7 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
                     <div id="section-tunai" class="mb-4">
                         <div class="mb-2">
                             <label class="form-label font-bold">Uang Diterima dari Pasien (Rp)</label>
-                            <input type="number" id="input-uang-diterima" class="form-control" min="0" step="1000" placeholder="0" oninput="hitungKembalian()">
+                            <input type="text" inputmode="decimal" id="input-uang-diterima" class="form-control" placeholder="0" oninput="formatNominalInput(this); hitungKembalian()">
                         </div>
 
                         <!-- Shortcut Nominal Uang Cepat -->
@@ -317,12 +320,44 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
     var rawTotal = parseFloat(document.getElementById('raw-total').value) || 0;
     var harusBayar = rawTotal;
 
+    function parseNominal(val) {
+        if (val === null || val === undefined) return 0;
+        let str = String(val).trim().replace(/\./g, '').replace(',', '.');
+        str = str.replace(/[^0-9.]/g, '');
+        return parseFloat(str) || 0;
+    }
+
+    function formatNominalString(num) {
+        if (!num && num !== 0) return '';
+        const parts = String(num).split('.');
+        const intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        return parts.length > 1 ? intPart + ',' + parts[1] : intPart;
+    }
+
+    function formatNominalInput(el) {
+        let raw = el.value.replace(/[^0-9,]/g, '');
+        const commaIdx = raw.indexOf(',');
+        let intPart = commaIdx >= 0 ? raw.slice(0, commaIdx) : raw;
+        let decPart = commaIdx >= 0 ? raw.slice(commaIdx + 1).replace(/,/g, '') : null;
+
+        intPart = intPart.replace(/^0+(?=\d)/, '');
+        const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        el.value = decPart !== null ? formattedInt + ',' + decPart : formattedInt;
+    }
+
     function formatRupiah(num) {
-        return 'Rp ' + Math.round(num).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+        const rounded = Math.round(num * 100) / 100;
+        const parts = rounded.toString().split('.');
+        const intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        return 'Rp ' + (parts.length > 1 ? intPart + ',' + parts[1] : intPart);
     }
 
     function hitungTagihan() {
-        const asuransi = parseFloat(document.getElementById('input-asuransi').value) || 0;
+        let asuransi = parseNominal(document.getElementById('input-asuransi').value);
+        if (asuransi > rawTotal) {
+            asuransi = rawTotal;
+            document.getElementById('input-asuransi').value = formatNominalString(asuransi);
+        }
         harusBayar = Math.max(0, rawTotal - asuransi);
         document.getElementById('text-harus-bayar').innerText = formatRupiah(harusBayar);
         hitungKembalian();
@@ -339,7 +374,7 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
     }
 
     function hitungKembalian() {
-        const diterima = parseFloat(document.getElementById('input-uang-diterima').value) || 0;
+        const diterima = parseNominal(document.getElementById('input-uang-diterima').value);
         const kembalian = diterima - harusBayar;
         const elem = document.getElementById('text-kembalian');
 
@@ -353,12 +388,12 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
     }
 
     function setCash(nominal) {
-        document.getElementById('input-uang-diterima').value = nominal;
+        document.getElementById('input-uang-diterima').value = formatNominalString(nominal);
         hitungKembalian();
     }
 
     function setCashPas() {
-        document.getElementById('input-uang-diterima').value = harusBayar;
+        document.getElementById('input-uang-diterima').value = formatNominalString(harusBayar);
         hitungKembalian();
     }
 
@@ -367,7 +402,7 @@ render_staff_layout('Detail Pembayaran Tagihan #' . $id_tagihan, function() use 
         const metode = document.getElementById('select-metode').value;
 
         if (metode === 'tunai') {
-            const diterima = parseFloat(document.getElementById('input-uang-diterima').value) || 0;
+            const diterima = parseNominal(document.getElementById('input-uang-diterima').value);
             if (diterima < harusBayar) {
                 Swal.fire({
                     title: 'Uang Diterima Kurang',
